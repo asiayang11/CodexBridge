@@ -162,8 +162,11 @@ def prepare(data, args, *, route=projects.route, occupied=None, space_name="协�
                     raise ValueError(f"仓库占用中 {other_id} {name}")
         if mode != "plan":
             stamp, files = projects.snapshot(roots)
-            require(args.allow_dirty or (stamp == t["stamp"] and (not files or t.get("owned") == stamp)),
-                    f"{key} 工作区含未确认改动或已变化。核对差异后用 --allow-dirty，或重新 plan")
+            if not args.allow_dirty:
+                require(stamp == t["stamp"], f"{key} 工作区已变化，请核对差异后重新只读规划")
+                if files and t.get("owned") != stamp:
+                    require(getattr(args, "preserve", {}).get(key) == stamp and files == t["files"],
+                            f"{key} 工作区存在未确认改动，请在执行确认框核对文件并勾选「保留现有工作区修改」")
         invalidate(f, key)
         prompt = prompt_for(args.fid, f, key, mode, args.note, space_name)
         if mode == "plan":
@@ -172,6 +175,9 @@ def prepare(data, args, *, route=projects.route, occupied=None, space_name="协�
         token = uuid.uuid4().hex
         t.update(state="planning" if mode == "plan" else "running", job=token, pid=os.getpid(),
                  summary="只读分析中" if mode == "plan" else "执行中", tests="", risk="")
+        if key in getattr(args, "preserve", {}):
+            prompt += "\n保留工作区已有修改，不得清理、覆盖或暂存。若需修改已有差异文件，停止并报告冲突。"
+            log(t, f"本次确认保留已有工作区修改 · {len(files)} 项")
         log(t, mode + " " + args.note)
         jobs.append(dict(key=key, token=token, roots=roots, prompt=prompt, thread=t["thread"], stamp=stamp))
     return jobs

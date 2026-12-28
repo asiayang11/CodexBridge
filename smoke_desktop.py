@@ -145,6 +145,8 @@ def exercise(app):
         click('[data-root="1"][data-n="1"]')
         shot('create')
         click('save-space')
+        local = app.api.base / 'web-console' / 'local.txt'
+        local.write_text('fixture')
         click('new')
         click('#feature-name','统一搜索结果的展示与筛选')
         click('#criteria','无结果时保留筛选条件，清除后显示全部')
@@ -158,6 +160,10 @@ def exercise(app):
         wait(lambda:js(locate('[data-act=run]')+'!=null'))
         shot('details')
         click('[data-act=run][data-id=""]')
+        assert js(locate('[data-act=confirm]')+'.disabled')
+        assert js(locate('.job details')+'.textContent.includes("local.txt")')
+        click('.preserve')
+        assert not js(locate('[data-act=confirm]')+'.disabled')
         click('confirm')
         wait(lambda:js(locate('[data-act=verify]')+'!=null'))
         click('verify')
@@ -177,6 +183,8 @@ def exercise(app):
         wait(lambda:js(locate('.drawer .actions')+'?.innerText.includes("已验收")'))
         click('dismiss')
         shot('board')
+        assert local.read_text()=='fixture'
+        local.unlink()
         click('#say','请拆解筛选结果导出')
         click('exit')
         click('#codexbridge-spaces')

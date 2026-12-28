@@ -322,6 +322,13 @@ function createBoard(root,rpc,close){
     get('.drawer .body').scrollTop=old;
   }
 
+  function existingChanges(key,t){
+    if(!t.files?.length||t.owned===t.stamp)return '';
+    return `<details><summary>已有修改 · ${t.files.length} 项，展开核对文件</summary>
+      <div class="summary">${esc(t.files.join('\n'))}</div></details>
+      <label class="check"><input type="checkbox" class="preserve" value="${esc(key)}">保留现有工作区修改</label>
+      <small>仅对本次快照生效。工作区变化后需重新只读规划。</small>`;
+  }
   function confirmation(op,k,proposal=null){
     const f=features[focusId],targets=proposal?.targets||(k?[k]:eligibleTargets(f,op));
     const writes=op==='run'||op==='revise';
@@ -331,11 +338,16 @@ function createBoard(root,rpc,close){
       <label class="field">联测证据<textarea id="evidence" rows="4" placeholder="测试环境、用例、命令及实际结果"></textarea></label>`:
       `<p>${op==='plan'?'调用 Codex 分析所选项目，不修改仓库。':'将调用 Codex 修改以下仓库并运行自测。请先核对范围和方案。'}</p>
       ${targets.map(t=>`<div class="job"><strong>${esc(t)}</strong><p>${esc(f.tasks[t].roots.join(' · '))}</p>
-      <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div></div>`).join('')}
+      <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div>${writes?existingChanges(t,f.tasks[t]):''}</div>`).join('')}
       <label class="field">${op==='revise'?'返工要求':'补充指令（可选）'}<textarea rows="3" id="note" placeholder="只会发给本次列出的项目">${esc(proposal?.note)}</textarea></label>
       <label class="check"><input type="checkbox" id="auto-summary" ${proposal?'checked':''}>完成后由协调 Agent 汇总本批回执</label>
       ${writes?'<p class="red">仅本次授权上列仓库写入。若任务或工作区变化，需重新核对。</p>':''}`;
     modal(labels[op],`<div class="body"><h3>${esc(focusId+' · '+f.title)}</h3>${body}</div>${footer('confirm',op==='verify'?'保存结果':op==='accept'?'确认验收':writes?'确认修改代码':'确认只读派发','back')}`);
+    const checks=all('.preserve');
+    if(checks.length){
+      const sync=()=>{get('[data-act=confirm]').disabled=checks.some(c=>!c.checked);};
+      checks.forEach(c=>c.addEventListener('change',sync));sync();
+    }
     pending={op,targets,rev:f.rev};
   }
   let pending;
@@ -349,7 +361,8 @@ function createBoard(root,rpc,close){
     if(op==='accept')return mutate({op,confirm:true});
     const note=get('#note').value.trim();
     if(op==='revise'&&!note)throw Error('请填写返工要求');
-    return mutate({op,targets,note,rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
+    const preserve=Object.fromEntries(all('.preserve:checked').map(c=>[c.value,features[focusId].tasks[c.value].stamp]));
+    return mutate({op,targets,note,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
   }
   async function mutate(payload){
     const ids=payload.op==='new'?{}:{fid:focusId,rev:features[focusId].rev};

@@ -289,6 +289,7 @@ class Dashboard:
                 elif op == "add":
                     bridge.add(feature, *_task(req), route=route)
                 elif op in ("plan", "run", "revise"):
+                    preserve = req.pop("preserve", {}) if op in ("run", "revise") else {}
                     summarize = req.pop("summarize", False)
                     require(type(summarize) is bool, "汇总选项无效")
                     require(req.keys() <= {"targets", "note", "confirm"} and req.get("confirm") is True,
@@ -296,10 +297,14 @@ class Dashboard:
                     targets = req.get("targets")
                     require(isinstance(targets, list) and targets and all(isinstance(t, str) for t in targets),
                             "请选择要派发的项目")
+                    require(isinstance(preserve, dict) and all(
+                        k in targets and isinstance(v, str) and v and
+                        feature["tasks"].get(k, {}).get("stamp") == v and feature["tasks"][k]["files"]
+                        for k, v in preserve.items()), "工作区确认与本次目标或快照不一致")
                     note = _text(req, "note", optional=op != "revise")
                     require(op != "revise" or len(targets) == 1, "返工须指定唯一目标")
                     args = SimpleNamespace(cmd=op, fid=fid, targets=targets, note=note,
-                                           allow_dirty=False, space=sid)
+                                           allow_dirty=False, preserve=preserve, space=sid)
                     occupied = list(bridge.all_features(self.base, boards, spaces=True))
                     jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
                     if summarize:

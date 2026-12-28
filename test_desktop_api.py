@@ -224,6 +224,27 @@ class DashboardTests(unittest.TestCase):
         self.update("verify", verdict="pass", evidence="real fixture")
         self.assertTrue(self.update("accept", confirm=True)["accepted"])
 
+    def test_preserve_matches_target_and_unchanged_snapshot(self):
+        p = self.base / "bytesite/local.txt"
+        p.write_text("mine")
+        self.call("new", **self.draft)
+        args = dict(targets=["@bytesite"], confirm=True)
+        self.update("plan", **args)
+        self.until(lambda: self.current()["tasks"]["@bytesite"]["state"] == "planned")
+        stamp = self.current()["tasks"]["@bytesite"]["stamp"]
+        for approval in ({}, {"@elevator":stamp}, {"@bytesite":True}, {"@bytesite":"wrong"}):
+            with self.assertRaises(ValueError):
+                self.update("run", **args, preserve=approval)
+        p.write_text("newer")
+        with self.assertRaisesRegex(ValueError, "工作区已变化"):
+            self.update("run", **args, preserve={"@bytesite":stamp})
+        self.assertEqual(len(self.calls),1)
+        p.write_text("mine")
+        self.update("run", **args, preserve={"@bytesite":stamp})
+        self.until(lambda: self.current()["tasks"]["@bytesite"]["state"] == "review")
+        self.assertEqual(p.read_text(),"mine")
+        self.assertIn("保留工作区已有修改",self.calls[-1]["prompt"])
+
     def test_dirty_worktree_blocks_dispatch(self):
         self.call("new", **self.draft)
         self.update("plan", targets=["@bytesite"], confirm=True)
