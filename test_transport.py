@@ -1,0 +1,141 @@
+"""Exercise the real stdio framing against a fake child process, without calling a model."""
+
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import transport
+
+FAKE = r'''
+import json, os, sys, time
+mode, cwd, other, bound = sys.argv[1:]
+def get():
+    return json.loads(input())
+def emit(**msg):
+    print(json.dumps(msg), flush=True)
+def notify(method, **params):
+    emit(method=method, params=params)
+req = get()
+assert req['method'] == 'initialize'
+emit(id=req['id'], result={'userAgent':'mock'})
+assert get()['method'] == 'initialized'
+if mode == 'probe':
+    assert not sys.stdin.read()
+    sys.exit()
+req = get()
+if mode == 'exit':
+    sys.exit()
+if mode == 'timeout':
+    time.sleep(30)
+if mode == 'error':
+    emit(id=req['id'], error={'code':-1,'message':'secret'})
+    sys.exit()
+p = req['params']
+assert 'projectId' not in p and p['approvalPolicy'] == 'never'
+if mode in ['resume', 'wrong-id', 'wrong-dir', 'busy']:
+    assert req['method'] == 'thread/resume' and p['threadId'] == 'thread' and 'cwd' not in p
+else:
+    assert req['method'] == 'thread/start' and p['cwd'] == cwd
+writing = mode in ('write', 'extra-root', 'open-tmp')
+assert p['sandbox'] == ('workspace-write' if writing else 'read-only')
+thread = dict(id='wrong' if mode == 'wrong-id' else 'thread',
+              cwd=other if mode == 'wrong-dir' else cwd,
+              status={'type':'active' if mode == 'busy' else 'idle'})
+sandbox = dict(type='workspaceWrite' if writing else 'readOnly', networkAccess=mode == 'network')
+if writing:
+    assert p['config']['sandbox_workspace_write']['writable_roots']==[cwd,other]
+    sandbox.update(writableRoots=[cwd,other],excludeSlashTmp=mode != 'open-tmp',excludeTmpdirEnvVar=True)
+    if mode == 'extra-root':
+        sandbox['writableRoots'].append('/')
+emit(id=req['id'], result=dict(thread=thread, cwd=cwd, approvalPolicy='never',sandbox=sandbox))
+req = get()
+assert open(bound).read() == 'thread'
+assert req['method'] == 'turn/start'
+p = req['params']
+assert p['threadId'] == 'thread' and p['sandboxPolicy']==sandbox and p['approvalPolicy']=='never'
+assert p['input']==[dict(type='text',text='检查范围')]
+if mode == 'approval':
+    emit(id=req['id'],method='item/commandExecution/requestApproval',params={})
+    assert get()['result']['decision'] == 'cancel'
+    sys.exit()
+def message(text):
+    return dict(type='agentMessage',text=text)
+blocked = dict(eventName='userPromptSubmit',status='blocked',statusMessage='private detail')
+if mode in ('hook-before', 'hook-after', 'empty'):
+    if mode=='hook-before':
+        notify('hook/completed',threadId='thread',turnId='turn',run=blocked)
+    emit(id=req['id'],result={'turn':{'id':'turn','status':'inProgress'}})
+    if mode=='hook-after':
+        notify('hook/completed',threadId='thread',turnId=None,run=blocked)
+    notify('turn/completed',threadId='thread',turn=dict(id='turn',status='completed',items=[]))
+    sys.exit()
+notify('hook/completed',threadId='other',turnId='turn',run=blocked)
+notify('hook/completed',threadId='thread',turnId='other',run=blocked)
+notify('hook/completed',threadId='thread',turnId='turn',run=dict(blocked,eventName='preToolUse'))
+notify('hook/completed',threadId='thread',turnId='turn',run=dict(blocked,status='completed'))
+notify('item/completed',threadId='thread',turnId='turn',item=message('first'))
+notify('turn/completed',threadId='other',turn={'id':'turn','status':'failed'})
+emit(id=req['id'],result={'turn':{'id':'turn','status':'inProgress'}})
+if mode != 'early':
+    notify('item/completed',threadId='thread',turnId='turn',item=message('last'))
+notify('item/completed',threadId='other',turnId='turn',item=message('wrong thread'))
+notify('item/completed',threadId='thread',turnId='other',item=message('wrong turn'))
+notify('turn/completed',threadId='thread',turn={'id':'other','status':'failed'})
+notify('turn/completed',threadId='thread',
+       turn=dict(id='turn',status='failed' if mode=='failed' else 'completed',items=[]))
+'''
+
+
+class TransportTests(unittest.TestCase):
+    def run_case(self, mode):
+        with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as other:
+            bound = os.path.join(cwd, "bound")
+
+            def on_bound(value):
+                with open(bound, "w") as f:
+                    f.write(value)
+
+            cmd = (sys.executable, "-c", FAKE, mode, cwd, other, bound)
+            with patch.object(transport, "_COMMAND", cmd):
+                if mode == "probe":
+                    return transport.probe()
+                resume = mode in ("resume", "wrong-id", "wrong-dir", "busy")
+                return transport.execute(cwd=cwd, roots=[cwd, other], prompt="检查范围",
+                                         thread_id="thread" if resume else "",
+                                         write=mode in ("write", "extra-root", "open-tmp"), on_bound=on_bound,
+                                         timeout=0.25 if mode == "timeout" else 5)
+
+    def test_probe(self):
+        self.assertEqual(self.run_case("probe"), "mock")
+
+    def test_scopes_and_event_order(self):
+        for mode in ["new", "resume", "write", "early"]:
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_case(mode), "first" if mode == "early" else "last")
+
+    def test_blocked_submission_distinct_from_empty_answer(self):
+        for mode in ("hook-before", "hook-after"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "UserPromptSubmit") as ctx:
+                self.run_case(mode)
+            self.assertNotIn("private detail", str(ctx.exception))
+        with self.assertRaisesRegex(RuntimeError, "未返回有效消息"):
+            self.run_case("empty")
+
+    def test_fail_closed(self):
+        for mode, reason in {"wrong-id": "ID", "wrong-dir": "目录", "busy": "空闲",
+                             "network": "权限超出", "extra-root": "权限超出", "open-tmp": "权限超出",
+                             "error": r"失败（-1）$", "exit": "关闭",
+                             "approval": "拒绝", "failed": "failed", "timeout": "超时"}.items():
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, reason):
+                self.run_case(mode)
+
+    def test_bad_roots(self):
+        with self.assertRaisesRegex(RuntimeError, "绝对路径"):
+            transport.execute(cwd=".", roots=["."], prompt="x", thread_id="", write=True,
+                              on_bound=lambda _: None)
+
+
+if __name__ == "__main__":
+    unittest.main()

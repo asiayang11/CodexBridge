@@ -1,0 +1,391 @@
+// All user, repository and worker strings pass through esc before entering markup.
+const esc = text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lines={
+  layers:'<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
+  plus:'<path d="M5 12h14M12 5v14"/>',
+  search:'<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+  close:'<path d="m6 6 12 12M6 18 18 6"/>',
+  folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>',
+  board:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',right:'<path d="m9 6 6 6-6 6"/>',
+  back:'<path d="m10 5-7 7 7 7M3 12h18"/>',
+  refresh:'<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>',
+  edit:'<path d="m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z"/>',
+  check:'<path d="m4 12 5 5L20 6"/>',
+  branch:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5V11a3 3 0 0 1-3 3h-5a4 4 0 0 0-3 2"/>',
+  space:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>'
+};
+function icon(name,size=16) {return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${lines[name]}</svg>`;}
+function btn(action,label,symbol='',tone='',id='',disabled=false) {
+  return `<button type="button" class="${tone}" data-act="${action}" data-id="${esc(id)}" ${disabled?'disabled':''}>${symbol?icon(symbol):''}${esc(label)}</button>`;
+}
+function mini(action,tip,symbol,id='') {
+  return `<button type="button" class="mini" title="${esc(tip)}" aria-label="${esc(tip)}" data-act="${action}" data-id="${esc(id)}">${icon(symbol,17)}</button>`;
+}
+const baseName=p=>p.split('/').pop();
+const states={todo:'待规划',planning:'规划中',planned:'待审方案',running:'执行中',review:'自测通过',access_confirmed:'访问成功（人工确认）',blocked:'阻塞',stale:'待复核'};
+const lanes=['待规划','进行中','待验收','已完成'];
+function stage(f){
+  const tasks=Object.values(f.tasks);
+  if(f.accepted)return 3;
+  if(tasks.length && tasks.every(t=>t.state==='review'))return 2;
+  return tasks.some(t=>t.state!=='todo')?1:0;
+}
+function createBoard(root,rpc,close){
+  const get=s=>root.querySelector(s);
+  const all=s=>Array.from(root.querySelectorAll(s));
+  let spaces=[],catalog=[],space=null,features={},projects=[],screen='home',focusId='',busy=false,poll=0;
+  let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
+  root.innerHTML='<div class="app"><header></header><main></main><div id="layer"></div><div id="notice" role="status"></div></div>';
+  const main=get('main'),layer=get('#layer'),toast=get('#notice');
+  function notify(message,danger=false){
+    clearTimeout(noticeTimer);toast.textContent=message;
+    toast.className=danger?'bad':'ok';
+    noticeTimer=setTimeout(()=>toast.className='',danger?7000:3000);
+  }
+  function header(extra=''){
+    get('header').innerHTML=`<button data-act="home" class="crumb">${icon('layers',20)}${esc(title)}</button>${extra?icon('right',14)+extra:''}<i></i>${mini('exit','返回 Codex','close')}`;
+  }
+  function dismiss(){layer.replaceChildren();main.inert=false;focusId='';}
+  function modal(label,body,drawer=false){
+    main.inert=true;
+    layer.innerHTML=`<div class="veil"><section role="dialog" aria-modal="true" aria-label="${esc(label)}" class="${drawer?'drawer':'modal'}">
+      <div class="top"><h2>${esc(label)}</h2>${mini('dismiss','关闭','close')}</div>${body}</section></div>`;
+    get('.top button')?.focus({preventScroll:true});
+  }
+  async function execute(fn){
+    if(busy)return;
+    busy=true;get('.app').setAttribute('aria-busy','true');
+    try{await fn();}catch(e){notify(e.message,true);}
+    finally{busy=false;get('.app').removeAttribute('aria-busy');}
+  }
+  function page(name){epoch++;screen=name;dismiss();main.scrollTop=0;query='';filter='';}
+  function load(data){features=data.features;projects=data.projects;}
+  async function home(){
+    const data=await rpc({op:'spaces'});spaces=data.spaces;space=null;
+    if(!spaces.length)return configure();
+    page('home');header();
+    main.innerHTML=`<div class="wrap"><div class="heading"><div><h1>我的空间</h1><p>${spaces.length} 个空间</p></div>${btn('new-space','新建空间','plus','primary')}</div>
+      <div class="tiles">${spaces.map((s,i)=>`<article class="tile">
+      <div class="row"><span class="emblem tint${i%4}">${icon('layers',21)}</span><i></i>${mini('config','空间设置','edit',s.id)}</div>
+      <button class="tile-open" data-act="enter" data-id="${esc(s.id)}">${esc(s.name)}</button>
+      <p>${s.links.length} 个项目 <b>·</b> ${s.links.reduce((n,l)=>n+l.roots.length,0)} 个目录 <b>·</b> ${s.count} 项需求</p>
+      <div class="pills">${s.links.slice(0,3).map(l=>`<code>${esc(baseName(l.roots[0]))}</code>`).join('')}${s.links.length>3?'…':''}</div></article>`).join('')}</div></div>`;
+  }
+  async function configure(existing=null){
+    page('config');header(`<strong>${existing?'空间设置':'新建空间'}</strong>`);
+    const links=new Map((existing?.links||[]).map(l=>[l.id,new Set(l.roots)]));
+    lastCatalog={existing,links};
+    main.innerHTML=`<div class="wrap setup">
+      <div class="heading"><div><h1>${existing?'空间设置':spaces.length?'新建空间':'创建第一个空间'}</h1>
+      <p>把一起交付的项目放在同一个看板，按需求分配任务、跟进执行和验收。</p></div></div>
+      <div class="split"><section class="library">
+      <div class="row"><h2>关联 Codex 项目</h2><span id="total"></span><i></i>${mini('reload-catalog','重新获取项目','refresh')}</div>
+      <label class="search">${icon('search')}<input type="search" id="find-project" placeholder="搜索项目或目录" autocomplete="off"></label>
+      <div id="library"><div class="empty">正在读取本机项目…</div></div></section>
+      <aside class="selection"><label class="field">空间名称<input id="space-name" required maxlength="80" value="${esc(existing?.name||'')}" placeholder="输入空间名称" autocomplete="off"></label>
+      <div class="divider"></div><div class="row"><h2>已选项目</h2><i></i><span id="count"></span></div>
+      <div id="chosen"></div><div id="warning"></div>
+      <div class="actions">${spaces.length?btn('home','取消','','light'):''}${btn('save-space',existing?'保存修改':'创建空间',existing?'check':'plus','primary','',true)}</div>
+      </aside></div></div>`;
+    get('#space-name').focus();
+    await fetchProjects();
+  }
+  async function fetchProjects(){
+    try{
+      const reply=await rpc({op:'catalog'});
+      catalog=reply.catalog;
+      if(screen!=='config')return;
+      get('#total').textContent=catalog.length;
+      get('#library').innerHTML=catalog.map((p,i)=>`<div class="project" data-p="${i}">
+        <div class="row"><label class="check"><input type="checkbox" data-project="${i}"><span class="folder">${icon('folder',19)}</span>
+        <span class="clip"><strong>${esc(p.name)}</strong><small title="${esc(p.roots[0])}">${esc(p.roots[0])}</small></span></label>
+        ${p.roots.length>1?`<button data-act="expand" data-id="${i}" class="link">${p.roots.length} 个目录 ${icon('down',14)}</button>`:''}</div>
+        ${p.roots.length>1?`<div class="roots" hidden>${p.roots.map((r,j)=>`<label class="check"><input type="checkbox" data-root="${i}" data-n="${j}"><span>${esc(r)}</span></label>`).join('')}</div>`:''}</div>`).join('')+'<div id="no-project" class="empty" hidden>没有匹配的项目</div>';
+      filterCatalog();updateSelection();
+    } catch(err){get('#library').innerHTML=`<div class="empty">${esc(err.message)}<br>${btn('reload-catalog','重新获取','refresh','light')}</div>`;}
+  }
+  function filterCatalog(){
+    const q=get('#find-project').value.toLowerCase().trim();
+    let count=0;
+    all('[data-p]').forEach(row=>{
+      const p=catalog[+row.dataset.p];
+      row.hidden=![p.name,...p.roots].join(' ').toLowerCase().includes(q);
+      if(!row.hidden)count++;
+    });
+    if(get('#no-project'))get('#no-project').hidden=count>0;
+  }
+  function updateSelection(){
+    const {links}=lastCatalog,roots=new Set(),dup=new Set();
+    all('[data-project]').forEach(input=>{
+      const p=catalog[+input.dataset.project],set=links.get(p.id);
+      input.checked=!!set?.size;input.indeterminate=!!set?.size && set.size<p.roots.length;
+      input.closest('.project').classList.toggle('selected',input.checked);
+    });
+    all('[data-root]').forEach(input=>{
+      const p=catalog[+input.dataset.root];input.checked=links.get(p.id)?.has(p.roots[+input.dataset.n])||false;
+    });
+    get('#chosen').innerHTML=Array.from(links,([id,set])=>{
+      const p=catalog.find(x=>x.id===id);
+      for(const path of set){if(roots.has(path))dup.add(baseName(path));roots.add(path);}
+      return `<div class="row pick"><span class="clip"><strong>${esc(p?.name||'已失效项目')}</strong><small>${esc([...set].map(baseName).join(' · '))}</small></span>${mini('unselect','取消关联','close',id)}</div>`;
+    }).join('') || `<div class="hint">${icon('branch',24)}<p>从左侧选择项目。多目录项目可展开，只关联需要的仓库。</p></div>`;
+    get('#count').textContent=links.size+' 项 · '+roots.size+' 个目录';
+    get('#warning').textContent=dup.size?'目录重复：'+[...dup].join('、')+'。展开项目，保留一处关联。':'';
+    get('[data-act="save-space"]').disabled=!!dup.size||!get('#space-name').value.trim();
+  }
+  async function saveSpace(){
+    const {existing,links}=lastCatalog;
+    const reply=await rpc({...(existing?{op:'spaceEdit',space:existing.id,rev:existing.rev}:{op:'spaceNew'}),
+      name:get('#space-name').value.trim(),links:Array.from(links,([id,paths])=>({id,roots:[...paths]}))});
+    spaces=reply.spaces;await enter(reply.space);notify(existing?'空间设置已保存':'空间已创建');
+  }
+
+  function view(data){
+    load(data);space=spaces.find(s=>s.id===data.space);
+    if(!space)throw Error("空间已更新，请返回重试");
+    page('board');
+    header(`<select id="switch" aria-label="切换空间">${spaces.map(s=>`<option value="${esc(s.id)}" ${s.id===space.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`);
+    main.innerHTML=`<div class="workspace">
+      <div class="heading"><div><h1>${esc(space.name)}</h1><p>${space.links.length} 个关联项目 <b>·</b> ${space.links.reduce((n,p)=>n+p.roots.length,0)} 个目录</p></div>
+      <div class="row">${btn('config','空间设置','edit','light',space.id)}${btn('new','新建需求','plus','primary')}</div></div>
+      <div class="tools"><button class="tab on" data-act="tasks">${icon('board')} 需求看板</button>
+      <button class="tab" data-act="projects">${icon('folder')} 关联项目</button><i></i>
+      <label class="search compact">${icon('search')}<input type="search" id="q" placeholder="搜索需求或项目"></label>
+      <select id="filter" aria-label="按项目筛选"><option value="">全部项目</option>${space.links.map(l=>`<option value="${esc(l.id)}">${esc(projects.find(p=>p.id===l.id)?.label)}</option>`).join('')}</select>
+      ${mini('refresh','刷新并核对仓库','refresh')}</div><div id="content"></div></div>`;
+    render();
+  }
+  async function enter(id){view(await rpc({op:'list',space:id}));}
+  function card(fid,f){
+    const tasks=Object.entries(f.tasks);
+    const urgent=tasks.find(([,t])=>t.state==='blocked'||t.state==='stale');
+    const manual=tasks.filter(([,t])=>t.state==='access_confirmed').length;
+    const checked=manual&&tasks.every(([,t])=>['planned','access_confirmed'].includes(t.state));
+    const info=checked?(tasks.length-manual)+' 份回执 · '+manual+' 项人工确认':f.accepted?'已验收':f.verification?.passed?'联测通过':f.verification?'联测失败':urgent?states[urgent[1].state]:stage(f)===2?'待联测':tasks.some(([,t])=>t.state==='planned')?'待审方案':'';
+    return `<button class="card" data-act="detail" data-id="${esc(fid)}">
+      <span class="row"><small>${esc(fid)}</small><i></i>${info?`<em class="${urgent||info==='联测失败'?'red':''}">${esc(info)}</em>`:''}</span>
+      <strong>${esc(f.title)}</strong><span class="abstract">${esc(urgent?.[1].risk||f.criteria)}</span>
+      <span class="pills">${tasks.length?tasks.map(([k,t])=>`<code title="${esc(k)} · ${states[t.state]}"><u class="${t.state}"></u>${esc(k)}</code>`).join(''):'待分配项目'}</span></button>`;
+  }
+  function render(){
+    const content=get('#content');if(!content)return;
+    const q=query.toLowerCase(),sx=content.scrollLeft,sy=content.scrollTop;
+    if(screen==='projects'){
+      content.innerHTML=`<div class="project-grid">${space.links.filter(l=>!filter||filter===l.id).map(l=>{
+        const items=projects.filter(p=>p.id===l.id),name=items[0]?.label;
+        if(![name,...l.roots].join(' ').toLowerCase().includes(q))return '';
+        return `<article><h2>${icon('folder',18)}${esc(name)}</h2>${items.map(p=>`<div class="repo"><code>${esc(p.target)}</code><small>${esc(p.roots.join(' · '))}</small>${!p.available?'<em class="red">不是可用的 Git 根目录</em>':''}</div>`).join('')}</article>`;
+      }).join('')}</div>`;
+      if(!get('.repo'))content.innerHTML=`<div class="empty">${space.links.length?'没有匹配的项目':'暂未关联项目'}<br>${btn('config','管理关联','edit','light',space.id)}</div>`;
+      return;
+    }
+    const rows=Object.entries(features).reverse().filter(([id,f])=>{
+      const keys=Object.keys(f.tasks);
+      return [id,f.title,f.criteria,...keys].join(' ').toLowerCase().includes(q) &&
+        (!filter||keys.some(k=>projects.some(p=>p.target===k&&p.id===filter)));
+    });
+    content.innerHTML=`<div class="lanes">${lanes.map((name,i)=>{
+      const group=rows.filter(([,f])=>stage(f)===i);
+      return `<section class="lane"><div class="row"><u class="phase${i}"></u><strong>${name}</strong><small>${group.length}</small><i></i>${i===0?mini('new','添加需求','plus'):''}</div>
+       ${group.map(([id,f])=>card(id,f)).join('')||(i===0?btn('new','添加需求','plus','add-card'):'<div class="ghost">暂无需求</div>')}</section>`;
+    }).join('')}</div>`;
+    content.scrollLeft=sx;content.scrollTop=sy;
+  }
+  const opts=(target='')=>projects.map(p=>`<option value="${esc(p.target)}" ${target===p.target?'selected':''}>${esc(p.target)}${p.available?'':' · 目录不可用'}</option>`).join('');
+  function taskLine(row={}){
+    return `<div class="task-line"><div class="row"><select class="target" aria-label="选择执行项目">${opts(row.target)}</select><i></i>${mini('delete-line','移除任务','close')}</div>
+      <textarea class="scope" rows="2" placeholder="这个项目负责什么？需要怎样验证？">${esc(row.scope)}</textarea><div class="deps"></div></div>`;
+  }
+  function deps(){
+    const rows=all('.task-line');
+    const names=get('#add-only')?Object.keys(features[focusId].tasks):rows.map(row=>row.querySelector('select').value);
+    for(const row of rows){
+      const field=row.querySelector('.deps'),val=row.querySelector('select').value;
+      const selected=Array.from(field.querySelectorAll('input:checked'),el=>el.value);
+      const options=[...new Set(names)].filter(k=>k!==val);
+      field.innerHTML=options.length?'等待前置任务（可选）'+options.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${selected.includes(k)?'checked':''}>${esc(k)}</label>`).join(''):'';
+    }
+  }
+  function addLine(){
+    const used=all('.target').map(x=>x.value);
+    const choice=projects.find(p=>!used.includes(p.target)&&p.roots.length===1&&!Object.keys(features[focusId]?.tasks||{}).includes(p.target));
+    get('#rows').insertAdjacentHTML('beforeend',taskLine({target:choice?.target}));deps();
+    all('.task-line').at(-1).scrollIntoView({block:'nearest'});
+  }
+  const footer=(action,label,cancel='dismiss')=>`<div class="actions">${btn(cancel,'取消','','light')}${btn(action,label,'','primary')}</div>`;
+  function form(fid='',add=false){
+    focusId=fid;const f=features[fid];
+    modal(add?'追加项目任务':f?'编辑需求':'新建需求',`<div class="body">
+      ${add?'<div id="add-only"></div>':`<label class="field">需求名称<input id="feature-name" placeholder="描述要交付的功能" maxlength="140" value="${esc(f?.title)}"></label>
+      <label class="field">共同验收条件<textarea id="criteria" rows="3" placeholder="写下接口约定、关键场景和通过条件">${esc(f?.criteria)}</textarea></label>`}
+      <div class="row"><h3>分配项目任务</h3><i></i>${!add&&projects.length?btn('add-line','添加项目','plus','link'):''}</div>
+      <div id="rows">${!add&&f?Object.entries(f.tasks).map(([target,t])=>taskLine({target,scope:t.scope})).join(''):''}</div>
+      ${!projects.length?'<p>可先保存需求，再到空间设置关联项目。</p>':'<p class="tip">未勾选前置任务的项目可以并行。保存后可在详情中发起规划。</p>'}</div>
+      ${footer('save-feature',add?'追加任务':'保存需求',f?'back':'dismiss')}`);
+    if(add)addLine();
+    else if(f){
+      deps();
+      all('.task-line').forEach(row=>row.querySelectorAll('.deps input').forEach(c=>c.checked=f.tasks[row.querySelector('select').value].after.includes(c.value)));
+    }
+    get('#feature-name')?.focus();
+  }
+  function collect(){
+    return all('.task-line').map(row=>({target:row.querySelector('select').value,
+      scope:row.querySelector('.scope').value.trim(),after:Array.from(row.querySelectorAll('.deps input:checked'),c=>c.value)}));
+  }
+  async function saveFeature(){
+    const tasks=collect();
+    if(tasks.some(t=>!t.scope))throw Error('请写明每个项目的任务范围');
+    if(get('#add-only')){
+      if(tasks.length!==1)throw Error('请添加一个项目任务');
+      return mutate({op:'add',...tasks[0]});
+    }
+    const name=get('#feature-name').value.trim(),criteria=get('#criteria').value.trim();
+    if(!name||!criteria)throw Error('请填写需求名称和共同验收条件');
+    await mutate({op:focusId?'edit':'new',title:name,criteria,tasks});
+  }
+  function eligibleTargets(f,mode){
+    return Object.keys(f.tasks).filter(k=>{
+      const t=f.tasks[k];
+      return (mode==='plan'?['todo','stale'].includes(t.state):t.state==='planned') && t.after.every(d=>f.tasks[d]?.state==='review');
+    });
+  }
+  function detail(id){
+    focusId=id;const f=features[id],items=Object.entries(f.tasks);
+    const draft=items.every(([,t])=>t.state==='todo');
+    const plan=eligibleTargets(f,'plan'),run=eligibleTargets(f,'run'),verify=stage(f)===2;
+    const old=get('.drawer .body')?.scrollTop||0;
+    const expanded=all('details[open]').map(e=>e.dataset.key);
+    modal(id+' · 需求详情',`<div class="body">
+     <h1>${esc(f.title)}</h1><h3>共同验收条件</h3><p class="copy">${esc(f.criteria)}</p>
+     <div class="row"><h3>项目任务 · ${items.length}</h3><i></i>${f.accepted?'':draft?btn('edit','编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>
+     ${items.map(([k,t])=>{
+       const waiting=t.after.filter(d=>f.tasks[d]?.state!=='review'),idle=!['planning','running'].includes(t.state);
+       return `<section class="job"><div class="row"><code>${esc(k)}</code><i></i><em class="${['blocked','stale'].includes(t.state)?'red':''}">${states[t.state]}</em></div>
+       <p class="copy">${esc(t.scope)}</p>${waiting.length?`<p>等待 ${esc(waiting.join('、'))}</p>`:''}
+       ${t.summary?`<div class="summary">${esc(t.summary)}</div>`:''}
+       ${t.risk?`<p class="red">${esc(t.risk)}</p>`:''}
+       <details data-key="${esc(k)}" ${expanded.includes(k)?'open':''}><summary>方案、测试与操作记录</summary>
+       ${[['仓库',t.roots.join('\n')],['方案',t.plan],['测试',t.tests],['工作区差异（含已有修改）',t.files.join('\n')],['会话',t.thread],['历史',t.history.join('\n')]].map(([h,v])=>v?`<h4>${h}</h4><p class="copy">${esc(v)}</p>`:'').join('')}</details>
+       ${!f.accepted&&idle&&!waiting.length?`<div class="job-actions">${btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
+        ${t.state==='planned'?btn('run','执行','','primary',k):''}
+        ${t.plan&&['review','blocked'].includes(t.state)?btn('revise','定向返工','','light',k):''}</div>`:''}</section>`;
+     }).join('')||'<p>还没有任务。编辑需求即可分配项目。</p>'}
+     ${f.verification?`<h3>${f.verification.passed?'联测通过':'联测未通过'}</h3><p class="copy">${esc(f.verification.evidence)}</p>`:''}
+     </div><div class="actions">${f.accepted?'<em>已验收</em>':''}
+     ${plan.length?btn('plan','规划就绪项 · '+plan.length,'','primary'):''}
+     ${run.length?btn('run','执行已审方案 · '+run.length,'','primary'):''}
+     ${verify?btn('verify','登记联测','','light'):''}
+     ${verify&&f.verification?.passed?btn('accept','确认验收','check','primary'):''}</div>`,true);
+    get('.drawer .body').scrollTop=old;
+  }
+
+  function confirmation(op,k){
+    const f=features[focusId],targets=k?[k]:eligibleTargets(f,op);
+    const labels={plan:'只读规划',run:'确认执行',revise:'定向返工',verify:'登记联测',accept:'验收需求'};
+    const body=op==='accept'?`<p class="copy">${esc(f.criteria)}</p><h3>联测证据</h3><p class="copy">${esc(f.verification?.evidence)}</p><p>验收后该需求将归档为已完成，不能继续派发。</p>`:
+      op==='verify'?`<p>只登记已完成的真实联测。项目自测无法替代联测。</p><label class="field">联测结果<select id="verdict"><option value="fail">未通过</option><option value="pass">已通过</option></select></label>
+      <label class="field">联测证据<textarea id="evidence" rows="4" placeholder="测试环境、用例、命令及实际结果"></textarea></label>`:
+      `<p>${op==='plan'?'调用 Codex 分析所选项目，不修改仓库。':'将调用 Codex 修改以下仓库并运行自测。请先核对范围和方案。'}</p>
+      ${targets.map(t=>`<div class="job"><strong>${esc(t)}</strong><p>${esc(f.tasks[t].roots.join(' · '))}</p>
+      <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div></div>`).join('')}
+      <label class="field">${op==='revise'?'返工要求':'补充指令（可选）'}<textarea rows="3" id="note" placeholder="只会发给本次列出的项目"></textarea></label>`;
+    modal(labels[op],`<div class="body"><h3>${esc(focusId+' · '+f.title)}</h3>${body}</div>${footer('confirm',op==='verify'?'保存结果':op==='accept'?'确认验收':'确认发送','back')}`);
+    pending={op,targets};
+  }
+  let pending;
+  async function submit(){
+    const {op,targets}=pending;
+    if(op==='verify'){
+      const evidence=get('#evidence').value.trim();
+      if(!evidence)throw Error('请填写联测证据');
+      return mutate({op,evidence,verdict:get('#verdict').value});
+    }
+    if(op==='accept')return mutate({op,confirm:true});
+    const note=get('#note').value.trim();
+    if(op==='revise'&&!note)throw Error('请填写返工要求');
+    return mutate({op,targets,note,confirm:true});
+  }
+  async function mutate(payload){
+    const ids=payload.op==='new'?{}:{fid:focusId,rev:features[focusId].rev};
+    const data=await rpc({space:space.id,...ids,...payload});
+    load(data);
+    query='';filter='';get('#q').value='';get('#filter').value='';
+    render();detail(data.fid);
+    notify(['plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
+  }
+  async function update(force=false){
+    if(!active||!space||!['board','projects'].includes(screen))return;
+    if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
+    const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
+    if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
+    if(JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)){
+      load(reply);render();if(focusId&&get('.drawer'))detail(focusId);
+    }
+    if(force)notify('已更新任务和工作区状态');
+  }
+  root.addEventListener('click',event=>{
+    if(!event.isTrusted)return;
+    const button=event.target.closest('button[data-act]');if(!button||button.disabled)return;
+    const {act,id}=button.dataset;
+    if(act==='exit'){close();return;}
+    execute(async()=>{
+      switch(act){
+        case 'home':return home();
+        case 'new-space':return configure();
+        case 'config':return configure(spaces.find(s=>s.id===id));
+        case 'reload-catalog':return fetchProjects();
+        case 'unselect':lastCatalog.links.delete(id);return updateSelection();
+        case 'expand':{const r=get(`[data-p="${id}"] .roots`);r.hidden=!r.hidden;return;}
+        case 'save-space':return saveSpace();
+        case 'enter':return enter(id);
+        case 'tasks':case 'projects':
+          screen=act==='tasks'?'board':'projects';
+          all('.tab').forEach(e=>e.classList.toggle('on',e===button));return render();
+        case 'new':return form();
+        case 'edit':return form(focusId);
+        case 'add':return form(focusId,true);
+        case 'add-line':return addLine();
+        case 'delete-line':button.closest('.task-line').remove();return deps();
+        case 'save-feature':return saveFeature();
+        case 'detail':return detail(id);
+        case 'dismiss':return dismiss();
+        case 'back':return detail(focusId);
+        case 'refresh':return update(true);
+        case 'plan':case 'run':case 'revise':case 'accept':case 'verify':return confirmation(act,id);
+        case 'confirm':return submit();
+      }
+    });
+  });
+  root.addEventListener('input',({target:t})=>{
+    if(t.id==='q'){query=t.value;render();}
+    if(t.id==='find-project')filterCatalog();
+    if(t.id==='space-name'&&get('#no-project'))updateSelection();
+  });
+  root.addEventListener('change',({target:t})=>{
+    if(t.id==='switch')execute(()=>enter(t.value));
+    if(t.id==='filter'){filter=t.value;render();}
+    if(t.classList.contains('target'))deps();
+    if(t.matches('[data-project],[data-root]')){
+      const p=catalog[+(t.dataset.project??t.dataset.root)],map=lastCatalog.links;
+      const affected=t.dataset.root===undefined?p.roots:[p.roots[+t.dataset.n]];
+      const set=map.get(p.id)||new Set();
+      for(const r of affected)t.checked?set.add(r):set.delete(r);
+      if(set.size)map.set(p.id,set);else map.delete(p.id);
+      if(t.hasAttribute('data-project')&&p.roots.length>1)t.closest('.project').querySelector('.roots').hidden=!t.checked;
+      updateSelection();
+    }
+  });
+  return {
+    show(){
+      active=true;clearInterval(poll);
+      if(!main.childElementCount)execute(home);
+      else if(!layer.childElementCount&&screen==='home')execute(home);
+      else if(!layer.childElementCount)update().catch(e=>notify(e.message,true));
+      poll=setInterval(()=>update().catch(e=>notify(e.message,true)),2500);
+    },
+    pause(){active=false;clearInterval(poll);},
+    escape(){if(busy)return;if(layer.childElementCount)dismiss();else close();}
+  };
+}

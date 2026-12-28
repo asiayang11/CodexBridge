@@ -1,0 +1,5 @@
+.bridge/
+工程看板.md
+__pycache__/
+*.py[cod]
+.DS_Store
