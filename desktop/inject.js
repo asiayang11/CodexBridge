@@ -23,10 +23,32 @@ globalThis.bridgeReply = (n,value)=>{waiters.get(n)?.(value);waiters.delete(n);}
 const entryId = 'codexbridge-spaces';
 const host = document.createElement('div');
 host.id = 'codexbridge-view';
-const root = host.attachShadow({mode:'closed'});
-const sheet = new CSSStyleSheet();
-sheet.replaceSync(css);
-root.adoptedStyleSheets=[sheet];
+// A shadow boundary retargets composed keyboard events to a non-editable div.
+// Give the board its own document so native capture listeners never own its keystrokes.
+const shell=host.attachShadow({mode:'closed'});
+const frameView=document.createElement('iframe');
+frameView.title=title;
+frameView.style.cssText='display:block;width:100%;height:100%;border:0';
+shell.appendChild(frameView);
+let surface;
+function mount(){
+  const doc=frameView.contentDocument;
+  if(!doc?.body)return false;
+  if(surface===doc.body)return true;
+  board?.pause();
+  surface=doc.body;
+  surface.style.cssText='margin:0;height:100vh;overflow:hidden';
+  const root = surface.attachShadow({mode:'closed'});
+  const sheet = new frameView.contentWindow.CSSStyleSheet();
+  sheet.replaceSync(css);
+  root.adoptedStyleSheets=[sheet];
+  board=createBoard(root,request,close);
+  root.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();board.escape();}
+  });
+  board.show();
+  return true;
+}
 let entry, active=false, frame=0, previous, page, board;
 const find = sel=>document.querySelector(sel);
 function reference() {
@@ -80,7 +102,7 @@ function sync() {
   const dark = document.documentElement.matches('.dark,[data-theme=dark],[data-color-theme=dark]') ||
     getComputedStyle(document.documentElement).colorScheme==='dark' ||
     (getComputedStyle(document.documentElement).colorScheme==='normal' && matchMedia('(prefers-color-scheme:dark)').matches);
-  host.classList.toggle('dark',dark);
+  if(mount())surface.classList.toggle('dark',dark);
   if(main && !main.contains(entry) && !main.contains(host) && !main.inert){
     main.inert=true; main.dataset.cbInert="1";
   }
@@ -90,14 +112,15 @@ function open() {
   previous=document.activeElement;page=location.href;active=true;
   host.style.cssText='position:fixed;right:0;bottom:0;z-index:9998;display:block;pointer-events:auto;-webkit-app-region:no-drag;isolation:isolate';
   entry.style.backgroundColor="var(--color-background-secondary, color-mix(in srgb,currentColor 9%,transparent))";
+  const resume=host.isConnected && surface===frameView.contentDocument?.body;
   sync();
   if(!active)return;
-  if(!board)board=createBoard(root,request,close);
-  board.show();
+  if(resume)board?.show();
+  frameView.contentWindow.focus();
 }
 function close() {
   if(!active)return;
-  active=false;host.remove();board?.pause();
+  active=false;host.style.display="none";board?.pause();
   document.querySelectorAll('[data-cb-inert="1"]').forEach(e=>{e.inert=false;delete e.dataset.cbInert;});
   if(entry){entry.style.backgroundColor="";entry.setAttribute('aria-pressed','false');}
   if(previous?.isConnected)previous.focus({preventScroll:true});
@@ -107,10 +130,6 @@ document.addEventListener('click',e=>{
   if(!active || e.target===host || entry?.contains(e.target))return;
   if(e.target.closest?.('aside,nav[data-app-navigation-rail],[data-app-shell-titlebar]')) close();
 },true);
-root.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){e.preventDefault();board.escape();}
-  e.stopPropagation();
-});
 new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true,attributes:true,
   attributeFilter:['data-theme','data-color-theme','class','data-app-shell-active-page']});
 new ResizeObserver(schedule).observe(document.documentElement);

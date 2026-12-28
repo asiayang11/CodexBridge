@@ -62,7 +62,7 @@ def wait(fn):
 
 
 def exercise(app):
-    app.source = app.source.replace("const root = host.attachShadow", "const root = globalThis.__test = host.attachShadow")
+    app.source = app.source.replace("const root = surface.attachShadow", "const root = globalThis.__test = surface.attachShadow")
     wait(lambda: "ready" in app.tick())
     pipe = app.pipe
     for sid, cid in list(app.contexts.items()):
@@ -70,6 +70,20 @@ def exercise(app):
             break
     def js(expression):
         return app.evaluate(sid, cid, expression)
+
+    # A native editor may claim printable keys in capture phase, before Shadow DOM bubbling.
+    js("""globalThis.leakedKeys=0;
+        window.addEventListener('keydown', e=>{
+            if(document.querySelector('#codexbridge-view')?.getClientRects().length && e.key==='k') {
+                globalThis.leakedKeys++;
+                e.preventDefault();
+            }
+        },true)""")
+
+    def key(name,code,vk,text="",modifiers=0):
+        for event in ("keyDown","keyUp"):
+            pipe.call("Input.dispatchKeyEvent",dict(type=event,key=name,code=code,
+                windowsVirtualKeyCode=vk,modifiers=modifiers,text=text if event=="keyDown" else ""),sid)
 
     def locate(query):
         return 'globalThis.__test.querySelector(' + json.dumps(query) + ')'
@@ -80,7 +94,8 @@ def exercise(app):
             source = 'document.getElementById("codexbridge-spaces")'
         pos = wait(lambda: js("""(()=>{const e="""+source+""";if(!e||e.disabled)return null;
             e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();
-            return r.width>0?[r.x+r.width/2,r.y+r.height/2]:null})()"""))
+            const offset=e.ownerDocument===document?{x:0,y:0}:document.getElementById('codexbridge-view').getBoundingClientRect();
+            return r.width>0?[offset.x+r.x+r.width/2,offset.y+r.y+r.height/2]:null})()"""))
         if query=='#codexbridge-spaces':
             wait(lambda:js("""(()=>{const b=document.getElementById("codexbridge-spaces");if(!b)return false;
                 const r=b.getBoundingClientRect();return r.width && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()"""))
@@ -95,7 +110,15 @@ def exercise(app):
         if query=='#codexbridge-spaces':
             wait(lambda:js('!!__test.querySelector("main")'))
         if text:
+            before=js(source+'.value')
+            key("k","KeyK",75,"k")
+            assert js('globalThis.leakedKeys')==0, f"{query}: host intercepted keydown"
+            assert js(source+'.value.length')==len(before)+1, f"{query}: keyboard focus lost"
+            key("Backspace","Backspace",8)
+            assert js(source+'.value')==before
+            pipe.call("Input.imeSetComposition",dict(text=text,selectionStart=len(text),selectionEnd=len(text)),sid)
             pipe.call("Input.insertText",dict(text=text),sid)
+            assert text in js(source+'.value'), f"{query}: IME commit failed"
         wait(lambda:js('!__test.querySelector(\'.app[aria-busy=true]\')'))
         time.sleep(.08)
         print(query, flush=True)
@@ -155,7 +178,11 @@ def exercise(app):
         click('dismiss')
         shot('board')
         click('#say','请拆解筛选结果导出')
-        click('send')
+        click('exit')
+        click('#codexbridge-spaces')
+        assert js(locate('#say')+'.value')=='请拆解筛选结果导出'
+        click('#say','。')
+        key('Enter','Enter',13,modifiers=4)
         wait(lambda:js(locate('[data-act=adopt]')+'!=null'))
         shot('proposal')
         click('adopt')
@@ -208,8 +235,8 @@ def exercise(app):
             shotdata=pipe.call("Page.captureScreenshot",dict(format="png",clip=bounds),sid)
             (Path(os.environ["BRIDGE_TEST_SHOTS"])/"active-entry.png").write_bytes(base64.b64decode(shotdata["data"]))
         click('exit')
-        wait(lambda:js('!document.querySelector("#codexbridge-view")'))
-        assert js('!document.querySelector("#codexbridge-view") && !document.querySelector("[data-cb-inert]")')
+        wait(lambda:js('!document.querySelector("#codexbridge-view")?.getClientRects().length'))
+        assert js('!document.querySelector("#codexbridge-view")?.getClientRects().length && !document.querySelector("[data-cb-inert]")')
         print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / restore",flush=True)
     except Exception:
         print('diagnostics',js("""[!!document.querySelector('#codexbridge-view'),__test.querySelector('h1')?.innerText,
