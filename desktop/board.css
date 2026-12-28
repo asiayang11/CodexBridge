@@ -146,3 +146,60 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}
 [aria-busy=true]::before{content:"";position:absolute;z-index:4;inset:0 0 auto;height:2px;background:var(--accent);transform-origin:left;animation:pending 2s ease both}
 @keyframes pending{0%{transform:scaleX(.04)}100%{transform:scaleX(.94)}}
 @media(prefers-reduced-motion:reduce){[aria-busy=true]::before{animation:none}}
+
+/* Keep the composer in place while the board or transcript scrolls. */
+.workspace{height:100%;min-height:450px}
+.workspace>.heading,.workspace>.tools,.compose{flex:none}
+.workspace #content{min-height:0;overscroll-behavior:contain}
+.chatting .tools .search,.chatting .tools select{display:none}
+.compose{padding:8px 1px 18px}
+.compose-inner,.conversation{max-width:820px;width:100%;margin:auto}
+.compose-inner{border:1px solid var(--hair);border-radius:19px;padding:10px 12px;background:var(--bg);box-shadow:0 3px 15px #00000009}
+.compose-inner:focus-within{border-color:color-mix(in srgb,var(--muted) 65%,var(--hair))}
+.compose textarea,.compose textarea:focus{border:0;box-shadow:none;padding:4px 6px;min-height:44px;max-height:140px;resize:none;field-sizing:content}
+.compose .agent-link{color:var(--accent);font-weight:580;padding:5px 7px}
+.compose .auto,.compose #activity{font-size:12px;color:var(--muted);gap:6px}
+.compose .send{width:33px;height:33px;border-radius:50%;padding:5px}
+.compose .auto input{width:14px;height:14px}
+.conversation{margin:0 auto}
+.conversation>.row{padding:0 2px 12px;border-bottom:1px solid var(--hair)}
+.intro{display:grid;gap:12px;margin:clamp(14px,8vh,100px) auto 14px;max-width:490px;padding:6px}
+.intro h2{font-size:21px}
+.intro p{font-size:14px}
+.intro .row{flex-wrap:wrap}
+#transcript,#refine-log{display:flex;flex-direction:column;gap:16px}
+#transcript{padding:18px 2px}
+.bubble{max-width:88%;background:var(--sub);border-radius:16px;padding:10px 15px;align-self:flex-end}
+.answer{display:grid;gap:7px}
+.answer strong{font-size:13px;color:var(--accent)}
+.answer p.copy,.bubble p.copy{font-size:14px;line-height:1.7}
+.system-note,.thinking{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.system-note{border-left:2px solid var(--hair);padding:4px 10px}
+.thinking{display:flex;align-items:center;gap:7px}
+.thinking:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.proposal{border:1px solid var(--hair);border-radius:12px;padding:12px 14px;background:var(--bg)}
+.proposal>summary{font-weight:550;color:var(--ink)}
+.proposal h3,.proposal h4,.proposal .copy,.proposal .job-actions{margin-top:9px}
+.proposal .job-actions{padding-top:12px;border-top:1px solid var(--hair)}
+.suggested-task{border-top:1px solid var(--hair);padding-top:10px;margin-top:10px}
+.refinement{border-radius:12px;padding:12px;display:grid;gap:9px;background:var(--sub)}
+.refinement h3{display:flex;align-items:center;gap:7px;color:var(--accent)}
+#preferences,#refine-log:not(:empty){padding:10px 0;border-top:1px solid var(--hair)}
+#refine-log{max-height:min(360px,42vh);overflow:auto;overscroll-behavior:contain;gap:10px}
+#refine-log>*{flex-shrink:0}
+.refinement .bubble{background:var(--bg)}
+.refinement small{font-size:12px}
+.refinement p.copy{font-size:13px}
+#refine-input{min-height:38px;resize:vertical;font-size:13px}
+.original p{padding:10px;background:var(--sub)}
+.modal:has(#description){width:min(680px,94%)}
+@container(max-width:640px){
+  .compose #activity{display:none}
+  .workspace>.heading{margin-bottom:10px;gap:8px}
+  .workspace>.heading p{margin-top:4px}
+  .workspace>.tools .search{display:none}
+  .compose .row{gap:5px}
+  .compose .auto{font-size:11px}
+  .compose .agent-link{font-size:12px;padding:4px}
+  .compose{padding-bottom:10px}
+}

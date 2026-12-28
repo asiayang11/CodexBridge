@@ -140,7 +140,7 @@ def _save_space(data, req, op, catalog):
                     f"{fid} 仍在使用 {target}，请保留原项目与目录")
     require(not any(key != sid and s["name"] == name and s["links"] == links for key, s in data.items()),
             "相同的协作空间已存在")
-    data[sid] = dict(name=name, links=links, routes=routes, features=features)
+    data[sid] = dict(old, name=name, links=links, routes=routes, features=features)
     return dict(_spaces(data), space=sid)
 
 
@@ -162,6 +162,9 @@ def _task(row):
 def _draft(req, route):
     draft = dict(title=_text(req, "title"), criteria=_text(req, "criteria"),
                  tasks={}, accepted=False, verification=None)
+    for k in ("description", "original", "refiner"):
+        if k in req:
+            draft[k] = _text(req, k, optional=True)
     rows = req.get("tasks", [])
     require(isinstance(rows, list), "任务需按列表提交")
     pending = [_task(row) for row in rows]
@@ -177,18 +180,26 @@ def _draft(req, route):
 
 
 class Dashboard:
-    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: ()):
+    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None):
         self.base = Path(base)
         self._executor = executor
         self._catalog = catalog
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge")
         self._writes = Lock()
         self._closed = False
+        from coordinator import Coordinator
+        self.coord = Coordinator(self, converse)
+
+    def launch(self, args, jobs, batch=None):
+        futures = [self._pool.submit(bridge.run_one, self.base, args, job, self._executor) for job in jobs]
+        if batch:
+            self.coord.watch(args.space, batch, futures)
 
     def close(self, wait=True):
         with self._writes:
             self._closed = True
         self._pool.shutdown(wait=wait)
+        self.coord.pool.shutdown(wait=wait)
 
     def saved_feature(self, sid, fid):
         """Read a saved card without looking up any project or probing the Git roots."""
@@ -201,6 +212,8 @@ class Dashboard:
         req = dict(request)
         op = _text(req, "op")
         req.pop("op")
+        if op in ("dialog", "conversation", "adopt", "resetDialog"):
+            return self.coord.handle(op, req)
         if op in ("spaces", "catalog"):
             require(not req, "查询参数错误")
             if op == "catalog":
@@ -215,6 +228,7 @@ class Dashboard:
                        "revise", "verify", "accept", "confirm-access"), "不支持此看板操作")
         catalog = {} if op == "confirm-access" else _catalog(self._catalog)
         jobs = []
+        batch = None
         with self._writes:
             require(not self._closed, "看板已关闭")
             with bridge.transaction(self.base, spaces=True) as boards:
@@ -254,16 +268,29 @@ class Dashboard:
                     return dict(space=sid, fid=fid, feature=dict(feature, rev=_revision(sid, fid, feature)))
 
                 if op in ("new", "edit"):
-                    require(req.keys() <= {"title", "criteria", "tasks"}, "需求参数错误")
+                    require(req.keys() <= {"title", "description", "original", "criteria", "tasks", "refiner"}, "需求参数错误")
+                    ref = req.get("refiner")
+                    if ref:
+                        require(isinstance(ref, str) and ref != "main" and ref in space.get("dialogs", {})
+                                and not any(other.get("refiner") == ref for key, other in data.items() if key != fid),
+                                "请选择本需求的独立优化会话")
                     if op == "edit":
                         require(all(t["state"] == "todo" for t in feature["tasks"].values()),
                                 "只可编辑未派发的需求")
+                        for key in ("original", "refiner", "description"):
+                            if feature.get(key):
+                                if key == "original":
+                                    req[key] = feature[key]
+                                else:
+                                    req.setdefault(key, feature[key])
                     draft = _draft(req, route)
                     require(not any(f == draft for k, f in data.items() if k != fid), "相同草稿已存在")
                     data[fid] = draft
                 elif op == "add":
                     bridge.add(feature, *_task(req), route=route)
                 elif op in ("plan", "run", "revise"):
+                    summarize = req.pop("summarize", False)
+                    require(type(summarize) is bool, "汇总选项无效")
                     require(req.keys() <= {"targets", "note", "confirm"} and req.get("confirm") is True,
                             "请明确确认本次派工")
                     targets = req.get("targets")
@@ -275,6 +302,8 @@ class Dashboard:
                                            allow_dirty=False, space=sid)
                     occupied = list(bridge.all_features(self.base, boards, spaces=True))
                     jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
+                    if summarize:
+                        batch = self.coord.reserve(space, args)
                 elif op == "verify":
                     require(req.keys() == {"verdict", "evidence"} and req["verdict"] in ("pass", "fail"),
                             "请选择联测结果并填写证据")
@@ -284,6 +313,6 @@ class Dashboard:
                     require(req.keys() == {"confirm"} and req["confirm"] is True, "请明确确认验收")
                     bridge.finish(feature, SimpleNamespace(cmd=op, confirm=True), route=route)
 
-            for job in jobs:
-                self._pool.submit(bridge.run_one, self.base, args, job, self._executor)
+            if jobs:
+                self.launch(args, jobs, batch)
             return dict(_view(sid, space), fid=fid)

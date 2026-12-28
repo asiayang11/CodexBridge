@@ -32,6 +32,26 @@ def worker(**args):
                            summary="模拟回执 · 核对接口和空值场景", tests="fixture", risk=""))
 
 
+def conversation(**args):
+    args["on_bound"](args["thread_id"] or str(uuid.uuid4()))
+    snapshot = json.loads(args["prompt"].splitlines()[-1])
+    data = dict(action="chat", reply="两项规划已返回，请检查契约和空值场景。", note="", fid="", targets=[],
+                title="", description="", criteria="", tasks=[])
+    if snapshot["mode"] == "refine":
+        data.update(action="draft", reply="已补充验收场景和项目职责。", title="优化筛选状态",
+                    description="空列表保留原有筛选，并提供重试入口。", criteria="加载失败可重试",
+                    tasks=[dict(target="@web-console", scope="实现重试入口", after=[])])
+    elif snapshot["mode"] == "chat":
+        if "实施" in snapshot["text"]:
+            data.update(action="run", reply="请核对写入计划。", fid="F2", targets=["@web-console"])
+        else:
+            data.update(action="draft", reply="建议两个项目先并行核对接口和用户界面。",
+                        title="筛选结果导出", description="允许导出当前筛选集合。", criteria="保留现有过滤条件",
+                        tasks=[dict(target="@web-console", scope="核对导出交互", after=[]),
+                               dict(target="@service", scope="核对筛选接口", after=[])])
+    return json.dumps(data, ensure_ascii=False)
+
+
 def wait(fn):
     for _ in range(85):
         value = fn()
@@ -134,6 +154,43 @@ def exercise(app):
         wait(lambda:js(locate('.drawer .actions')+'?.innerText.includes("已验收")'))
         click('dismiss')
         shot('board')
+        click('#say','请拆解筛选结果导出')
+        click('send')
+        wait(lambda:js(locate('[data-act=adopt]')+'!=null'))
+        shot('proposal')
+        click('adopt')
+        wait(lambda:js(locate('#transcript')+'?.innerText.includes("两项规划已返回")'))
+        click('#say','实施 F2 的 @web-console')
+        click('send')
+        wait(lambda:js(locate('[data-act=review-proposal]')+'!=null'))
+        click('review-proposal')
+        assert js(locate('[data-act=confirm]')+'.innerText.includes("确认修改代码")')
+        shot('gate')
+        click('dismiss')
+        check=app.api.handle(dict(op="spaces"))["spaces"][0]["id"]
+        assert app.api.saved_feature(check, "F2")["tasks"]["@web-console"]["state"]=="planned"
+        click('review-proposal')
+        click('confirm')
+        wait(lambda:app.api.saved_feature(check, "F2")["tasks"]["@web-console"]["state"]=="review")
+        wait(lambda: not app.api.handle(dict(op="conversation",space=check,session="main"))["busy"])
+        click('tasks')
+        click('new')
+        click('#description','筛选失败要能重试')
+        click('refine-settings')
+        click('#guidance','保留原始筛选')
+        click('refine')
+        wait(lambda:js(locate('[data-act=apply-all]')+'!=null'))
+        assert js(locate('#description')+'.value')=='筛选失败要能重试'
+        shot('refiner')
+        click('apply-all')
+        assert js(locate('#description')+'.value').endswith("重试入口。")
+        click('save-feature')
+        saved=app.api.saved_feature(check,"F3")
+        assert saved["original"]=="筛选失败要能重试" and saved["refiner"]
+        assert saved["tasks"]["@web-console"]["state"]=="todo"
+        click('edit')
+        wait(lambda:js(locate('[data-act=apply-all]')+'!=null'))
+        click('dismiss')
         click('home')
         click('new-space')
         click('#space-name','独立验证空间')
@@ -153,7 +210,7 @@ def exercise(app):
         click('exit')
         wait(lambda:js('!document.querySelector("#codexbridge-view")'))
         assert js('!document.querySelector("#codexbridge-view") && !document.querySelector("[data-cb-inert]")')
-        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / restore",flush=True)
+        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / restore",flush=True)
     except Exception:
         print('diagnostics',js("""[!!document.querySelector('#codexbridge-view'),__test.querySelector('h1')?.innerText,
             __test.querySelector('.top')?.innerText,__test.querySelector('#notice')?.innerText,
@@ -166,7 +223,7 @@ def run():
     with tempfile.TemporaryDirectory(prefix="bridge-test-") as tmp:
         base = Path(tmp).resolve()
         catalog = fixtures(base)
-        api = Dashboard(base, executor=worker, catalog=lambda: catalog)
+        api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation)
         app = Launcher(base / 'Desktop', api)
         try:
             exercise(app)

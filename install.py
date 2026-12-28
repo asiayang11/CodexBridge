@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parent
 APP = Path.home() / "Applications/协作空间.app"
 BUNDLE = "local.codexbridge.collaboration"
 FILES = ("desktop.py", "desktop_api.py", "cdp_pipe.py", "bridge.py", "projects.py", "panel.py",
-         "project_catalog.py", "transport.py", "space_cli.py",
+         "project_catalog.py", "transport.py", "space_cli.py", "coordinator.py", "coordination_prompts.py",
+         "prompts/coordinator.md", "prompts/refine.md", "desktop/dialog.js",
          "desktop/board.css", "desktop/inject.js", "desktop/board.js")
 HOST = Path("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")
 
@@ -37,7 +38,7 @@ def build(app, python, codex_bin):
     info = dict(CFBundleExecutable=executable.name, CFBundleIdentifier=BUNDLE,
                 CFBundleName="协作空间", CFBundleDisplayName="协作空间",
                 CFBundleDevelopmentRegion="zh-Hans", CFBundlePackageType="APPL",
-                CFBundleShortVersionString="0.2.0", CFBundleVersion="2",
+                CFBundleShortVersionString="0.3.0", CFBundleVersion="3",
                 LSUIElement=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in FILES:

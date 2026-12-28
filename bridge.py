@@ -47,7 +47,7 @@ def read_state(base, *, spaces=False):
 def transaction(base=BASE, *, spaces=False):
     # One lock for desktop spaces and the legacy CLI, including root reservations.
     folder = base / ".bridge"
-    folder.mkdir(mode=0o700, exist_ok=True)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = folder / ("spaces.json" if spaces else "state.json")
     with (folder / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -118,6 +118,7 @@ def prompt_for(fid, f, key, mode, note, space_name):
     status = "passed 或 blocked" if writing else "planned 或 blocked"
     context = {d: f["tasks"][d]["summary"] for d in t["after"]}
     return f"""{space_name} · {fid} · {key} · {f['title']}
+需求描述：{f.get("description", "")}
 共同验收条件：{f['criteria']}
 仅负责：{t['scope']}
 本轮仓库：{json.dumps(t['roots'], ensure_ascii=False)}
@@ -194,6 +195,9 @@ def run_one(base, args, job, executor):
             items = all_features(base, data, spaces=bool(space))
             require(not any(u is not t and u["thread"] == tid for _, f in items for u in f["tasks"].values()),
                     "会话已由其他任务占用")
+            if space:
+                require(not any(dialog.get("thread") == tid for s in data.values()
+                                for dialog in s.get("dialogs", {}).values()), "不能接管协调会话")
             t["thread"] = tid
 
     result = {}
@@ -222,7 +226,7 @@ def run_one(base, args, job, executor):
         result.setdefault("summary", "未确认完成，请核对会话和工作区，避免重复执行")
     with transaction(base, spaces=bool(space)) as data:
         t = current(data)
-        t.update(job="", pid=0, **result)
+        t.update(job="", pid=0, last_job=job["token"], **result)
         log(t, " · ".join([t["state"], t["summary"], t["tests"], t["risk"]]))
     return key, result["state"], result["risk"]
 

@@ -29,7 +29,7 @@ def assets():
     # Only static resources bundled with this repository become script source.
     return ("(()=>{\nconst title=" + json.dumps(LABEL) + ",css=" +
             json.dumps((folder / "board.css").read_text()) + ";\n" +
-            "\n".join((folder / f).read_text() for f in ("board.js", "inject.js")) + "\n})()")
+            "\n".join((folder / f).read_text() for f in ("dialog.js", "board.js", "inject.js")) + "\n})()")
 
 
 class Launcher:
