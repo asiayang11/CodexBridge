@@ -78,16 +78,20 @@ class _Client:
                     raise RuntimeError(f"Codex {method} 失败（{code}）")
                 return msg["result"]
             if method == "turn/start" and msg.get("method") in (
-                    "item/started", "item/completed", "turn/completed", "hook/completed", "error"):
+                    "item/started", "item/completed", "turn/completed", "hook/completed", "model/rerouted", "error"):
                 self.early.append(msg)
 
-    def answer(self, thread_id, turn_id, *, text_only=False):
+    def answer(self, thread_id, turn_id, *, text_only=False, on_model=None):
         last = ""
         submission_blocked = False
         while True:
             msg = self.early.popleft() if self.early else self.receive()
             p = msg.get("params", {})
             if p.get("threadId") != thread_id:
+                continue
+            if msg.get("method") == "model/rerouted" and p.get("turnId") == turn_id:
+                if on_model and p.get("toModel"):
+                    on_model(p["toModel"])
                 continue
             if msg.get("method") == "hook/completed" and p.get("turnId") in (None, turn_id):
                 # A blocked submission can still end with status=completed and no items.
@@ -158,22 +162,55 @@ def probe() -> str:
         return info["userAgent"]
 
 
+def _models(client):
+    # "model" is the identifier accepted by turn/start. Display names are cosmetic.
+    rows, seen, cursors = [], set(), set()
+    params = {"limit": 100}
+    while True:
+        page = client.call("model/list", params)
+        for item in page["data"]:
+            name = item.get("model")
+            if not isinstance(name, str) or not name or name in seen or item.get("hidden"):
+                continue
+            seen.add(name)
+            rows.append(dict(id=name, label=item.get("displayName") or name,
+                             default=bool(item.get("isDefault"))))
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return rows
+        if not isinstance(cursor, str) or cursor in cursors:
+            raise RuntimeError("模型列表分页异常")
+        cursors.add(cursor)
+        params = dict(params, cursor=cursor)
+
+
+def _default_model(client, rows):
+    config = client.call("config/read", {"includeLayers": False})["config"]
+    return config.get("model") or next((r["id"] for r in rows if r["default"]), "")
+
+
+def list_models():
+    with _connect(20, experimental=True) as (client, _):
+        rows = _models(client)
+        return dict(options=rows, default=_default_model(client, rows))
+
+
 def execute(*, cwd: str, roots: list, prompt: str, thread_id: str, write: bool,
-            on_bound, timeout: int = 1800) -> str:
+            on_bound, timeout: int = 1800, model=None, on_model=None) -> str:
     """Caller validates repository roots and serializes access to each durable thread."""
     fields = ["status", "summary", "tests", "risk"]
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in fields},
               "additionalProperties": False, "required": fields}
     schema["properties"]["status"]["enum"] = ["passed" if write else "planned", "blocked"]
-    return _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, text_only=False)
+    return _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, text_only=False, model=model, on_model=on_model)
 
 
 def converse(*, cwd: str, prompt: str, thread_id: str, schema: dict,
-             on_bound, timeout: int = 600) -> str:
+             on_bound, timeout: int = 600, model=None, on_model=None) -> str:
     """Text-only coordinator. The caller owns an isolated cwd and validates the structured reply."""
     if not isinstance(schema, dict) or schema.get("type") != "object":
         raise RuntimeError("协调会话缺少有效的输出格式")
-    return _turn(cwd, [cwd], prompt, thread_id, False, on_bound, timeout, schema, text_only=True)
+    return _turn(cwd, [cwd], prompt, thread_id, False, on_bound, timeout, schema, text_only=True, model=model, on_model=on_model)
 
 
 def _readonly_options(client, cwd, text_only):
@@ -207,7 +244,7 @@ def _check_readonly_thread(client, tid, result, text_only):
         params["cursor"] = page["nextCursor"]
 
 
-def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *, text_only):
+def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *, text_only, model, on_model):
     if not roots or cwd != roots[0] or not all(os.path.isabs(p) for p in roots):
         raise RuntimeError("工作目录必须是首个仓库，所有目录须为绝对路径")
     if (not isinstance(write, bool) or not isinstance(thread_id, str)
@@ -220,6 +257,19 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *, te
             "network_access": False, "exclude_slash_tmp": True, "exclude_tmpdir_env_var": True}}
         policy.update(writableRoots=roots, excludeSlashTmp=True, excludeTmpdirEnvVar=True)
     with _connect(timeout, cwd, experimental=not write) as (client, _):
+        if model is not None:
+            # A resumed thread remembers earlier turn overrides, so reset even when
+            # the next stage follows the CLI default.
+            if model:
+                if not any(row["id"] == model for row in _models(client)):
+                    raise RuntimeError(f"模型 {model} 当前不可用，请重新选择阶段模型")
+            else:
+                model = _default_model(client, []) or next(
+                    (r["id"] for r in _models(client) if r["default"]), "")
+                if not model and thread_id:
+                    raise RuntimeError("无法确定默认模型，请显式选择本阶段模型")
+            if model:
+                params["model"] = model
         if not write:
             params.update(_readonly_options(client, cwd, text_only))
             if text_only and not thread_id:
@@ -250,8 +300,15 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *, te
             _check_readonly_thread(client, thread["id"], result, text_only)
         if text_only:
             request.update(environments=[], runtimeWorkspaceRoots=[])
+        selected = result.get("model")
+        if model:
+            if selected != model:
+                raise RuntimeError("Codex 返回模型与本次选择不一致，未派发任务")
+            request["model"] = model
         on_bound(thread["id"])
         turn = client.call("turn/start", request)["turn"]
         if not turn["id"]:
             raise RuntimeError("Codex 缺少轮次 ID")
-        return client.answer(thread["id"], turn["id"], text_only=text_only)
+        if selected and on_model:
+            on_model(selected)
+        return client.answer(thread["id"], turn["id"], text_only=text_only, on_model=on_model)

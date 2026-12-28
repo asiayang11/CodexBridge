@@ -4,7 +4,7 @@ function composeBar(){
     <div class="compose-inner">
       <textarea id="say" rows="2" maxlength="12000" aria-label="给空间协调 Agent 发消息" placeholder="告诉协调 Agent 你要做什么，或输入 F 编号和 @项目 追问…"></textarea>
       <div class="row">
-        <button type="button" class="agent-link" data-act="chat">${icon('chat')}协调 Agent</button>
+        <button type="button" class="agent-link" data-act="chat">${icon('chat')}协调 Agent <span data-stage="chat"></span></button>
         <label class="check auto" title="仅本轮生效。允许创建需求并派发就绪的只读任务，不授权代码修改"><input type="checkbox" id="auto-read">本轮自动派发只读分析</label>
         <i></i><span id="activity" role="status"></span>
         <button class="primary send" type="button" data-act="send" title="发送（⌘ Enter）" aria-label="发送">${icon('send',18)}</button>
@@ -21,7 +21,7 @@ function conversationPane(){
 
 function refinePane(){
   return `<div class="refinement">
-    <div class="row"><h3>${icon('spark')} 需求优化</h3><i></i>${btn('refine-settings','提示词偏好','','link')}</div>
+    <div class="row"><h3>${icon('spark')} 需求优化 <small data-stage="refine"></small></h3><i></i>${btn('refine-settings','提示词偏好','','link')}</div>
     <label class="field" id="preferences" hidden>本空间的补充要求
       <textarea id="guidance" rows="3" maxlength="4000" placeholder="例如，接口变更需要兼容旧版本。优先提供请求样例、失败场景和联测方法。"></textarea>
       <small>随下一条优化消息保存。基础提示词会保留原意，按需补充范围、契约、依赖和验收标准。</small>
@@ -73,7 +73,7 @@ function transcript(data,refining=false){
     if(m.role==='system')return `<div class="system-note ${m.error?'red':''}">${esc(m.text)}
       ${m.fid?btn('go-feature','查看 '+m.fid,'right','link',m.fid):''}</div>`;
     if(m.role==='user')return `<div class="bubble"><p class="copy">${esc(m.text)}</p>${m.auto?'<small>本轮允许只读派发</small>':''}</div>`;
-    return `<article class="answer"><div class="row"><strong>${refining?'需求优化':'协调 Agent'}</strong>
+    return `<article class="answer"><div class="row"><strong>${refining?'需求优化':m.stage==='summary'?'回执汇总':'协调 Agent'}</strong>${m.model?`<small>${esc(m.model)}</small>`:''}
       ${m.fid?btn('go-feature','查看 '+m.fid,'right','link',m.fid):''}</div>
       <p class="copy">${esc(m.text)}</p>${suggestion(m,last,refining)}</article>`;
   }).join('')+(data.busy?`<p class="thinking">${esc(data.phase)}…</p>`:'');

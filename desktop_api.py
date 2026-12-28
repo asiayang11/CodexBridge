@@ -144,12 +144,16 @@ def _save_space(data, req, op, catalog):
     return dict(_spaces(data), space=sid)
 
 
+def _settings(space):
+    return {k: space.get("models", {}).get(k, "") for k in ("chat", "refine", "plan", "run")}
+
+
 def _view(sid, space):
     features = {fid: dict(f, rev=_revision(sid, fid, f)) for fid, f in space["features"].items()}
     # Availability is a display hint. Actual dispatch rechecks catalog membership and Git roots.
     projects = [dict(r, available=all((Path(p) / ".git").exists() for p in r["roots"]))
                 for r in space["routes"]]
-    return dict(space=sid, name=space["name"], features=features, projects=projects)
+    return dict(space=sid, name=space["name"], features=features, projects=projects, models=_settings(space))
 
 
 def _task(row):
@@ -180,10 +184,11 @@ def _draft(req, route):
 
 
 class Dashboard:
-    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None):
+    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None, models=transport.list_models):
         self.base = Path(base)
         self._executor = executor
         self._catalog = catalog
+        self._models = models
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bridge")
         self._writes = Lock()
         self._closed = False
@@ -212,6 +217,24 @@ class Dashboard:
         req = dict(request)
         op = _text(req, "op")
         req.pop("op")
+        if op == "models":
+            require(not req, "模型列表参数无效")
+            return self._models()
+        if op == "setModels":
+            require(req.keys() == {"space", "models", "previous"}, "模型设置参数无效")
+            sid = _text(req, "space")
+            settings = req["models"]
+            require(isinstance(settings, dict) and settings.keys() == _settings({}).keys()
+                    and all(isinstance(v, str) for v in settings.values()), "请按阶段选择模型")
+            if any(settings.values()):
+                available = {r["id"] for r in self._models()["options"]}
+                require(all(not v or v in available for v in settings.values()), "模型不可用，请刷新模型列表")
+            with self._writes, bridge.transaction(self.base, spaces=True) as boards:
+                require(not self._closed, "看板已关闭")
+                space = _space(boards, sid)
+                require(req["previous"] == _settings(space), "模型设置已变化，请重新打开设置")
+                space["models"] = dict(settings)
+                return dict(models=_settings(space))
         if op in ("dialog", "conversation", "adopt", "resetDialog"):
             return self.coord.handle(op, req)
         if op in ("spaces", "catalog"):
@@ -226,6 +249,11 @@ class Dashboard:
 
         require(op in ("spaceNew", "spaceEdit", "refresh", "new", "edit", "add", "plan", "run",
                        "revise", "verify", "accept", "confirm-access"), "不支持此看板操作")
+        override = None
+        if op in ("plan", "run", "revise") and "model" in req:
+            override = _text(req, "model", optional=True)
+            if override:
+                require(any(r["id"] == override for r in self._models()["options"]), "所选模型不可用，请刷新")
         catalog = {} if op == "confirm-access" else _catalog(self._catalog)
         jobs = []
         batch = None
@@ -289,6 +317,9 @@ class Dashboard:
                 elif op == "add":
                     bridge.add(feature, *_task(req), route=route)
                 elif op in ("plan", "run", "revise"):
+                    req.pop("model", None)
+                    stage = "plan" if op == "plan" else "run"
+                    model = _settings(space)[stage] if override is None else override
                     preserve = req.pop("preserve", {}) if op in ("run", "revise") else {}
                     summarize = req.pop("summarize", False)
                     require(type(summarize) is bool, "汇总选项无效")
@@ -304,7 +335,7 @@ class Dashboard:
                     note = _text(req, "note", optional=op != "revise")
                     require(op != "revise" or len(targets) == 1, "返工须指定唯一目标")
                     args = SimpleNamespace(cmd=op, fid=fid, targets=targets, note=note,
-                                           allow_dirty=False, preserve=preserve, space=sid)
+                                           allow_dirty=False, preserve=preserve, space=sid, model=model)
                     occupied = list(bridge.all_features(self.base, boards, spaces=True))
                     jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
                     if summarize:

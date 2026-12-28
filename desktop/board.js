@@ -52,7 +52,7 @@ function createBoard(root,rpc,close){
     showChat(){dismiss();switchPanel('chat');},
     async reload(){load(await rpc({op:'list',space:space.id}));render();},
     openForm:p=>form('',false,p),openFeature:detail,values:formValues,fill:fillDraft,
-    confirmWrite(p){focusId=p.fid;confirmation(p.action,'',p);}});
+    confirmWrite(p){focusId=p.fid;return confirmation(p.action,'',p);}});
   function notify(message,danger=false){
     clearTimeout(noticeTimer);toast.textContent=message;
     toast.className=danger?'bad':'ok';
@@ -75,7 +75,49 @@ function createBoard(root,rpc,close){
     finally{busy=false;get('.app').removeAttribute('aria-busy');}
   }
   function page(name){epoch++;screen=name;dismiss();main.scrollTop=0;query='';filter='';}
-  function load(data){features=data.features;projects=data.projects;}
+  let choices=[],defaults='',settings={},catalogRequest=null,modelError='';
+  const stages={plan:'只读规划与追问',run:'执行与返工',chat:'协调对话与汇总',refine:'需求优化'};
+  function modelName(stage){return settings[stage]||defaults||'Codex 默认';}
+  function paintModels(){
+    for(const el of all('[data-stage]'))el.textContent=modelName(el.dataset.stage);
+  }
+  function load(data){
+    features=data.features;projects=data.projects;settings=data.models;paintModels();
+  }
+  function fetchModels(refresh=false){
+    if(!catalogRequest||refresh)catalogRequest=rpc({op:'models'}).then(r=>{
+      choices=r.options;defaults=r.default;modelError='';paintModels();
+    }).catch(e=>{modelError=e.message;catalogRequest=null;});
+    return catalogRequest;
+  }
+  function selector(stage,id){
+    const selected=settings[stage]||'';
+    const opts=[{id:'',label:'跟随 Codex 默认'+(defaults?' · '+defaults:'')},...choices];
+    if(selected&&!opts.some(o=>o.id===selected))opts.push({id:selected,label:selected+' · 未在列表中'});
+    return `<select id="${id}" aria-label="${esc(stages[stage])}模型">${opts.map(o=>
+      `<option value="${esc(o.id)}" ${o.id===selected?'selected':''}>${esc(o.label)}</option>`).join('')}</select>`;
+  }
+  async function modelSettings(){
+    await fetchModels(true);
+    modal('阶段模型',`<div class="body"><p>仅用于「${esc(space.name)}」接下来的任务，已启动的轮次保持原模型。</p>
+      ${modelError?`<p class="red">模型清单加载失败 · ${esc(modelError)}</p>`:''}
+      ${Object.entries(stages).map(([k,label])=>`<label class="field model-field">${label}${selector(k,'model-'+k)}</label>`).join('')}
+      <small>手动派发时可单独调整本批模型。模型选择不改变只读限制或写入确认。</small>
+      </div>${footer('save-models','保存设置')}`);
+  }
+  async function saveModels(){
+    const models=Object.fromEntries(Object.keys(stages).map(k=>[k,get('#model-'+k).value]));
+    const data=await rpc({op:'setModels',space:space.id,previous:settings,models});
+    settings=data.models;paintModels();dismiss();notify('已保存当前空间的模型设置');
+  }
+  function receiptModels(task){
+    return ['plan','run','revise'].filter(k=>task.models?.[k]).map(k=>{
+      const r=task.models[k];
+      const name={plan:'规划',run:'执行',revise:'返工'}[k];
+      const value=r.actual||'请求 '+(r.requested||'Codex 默认');
+      return `<small>${name} · ${esc(value)}${r.actual&&r.requested&&r.actual!==r.requested?'（原选 '+esc(r.requested)+'）':''}</small>`;
+    }).join('');
+  }
   async function home(){
     const data=await rpc({op:'spaces'});spaces=data.spaces;space=null;
     if(!spaces.length)return configure();
@@ -163,14 +205,15 @@ function createBoard(root,rpc,close){
     header(`<select id="switch" aria-label="切换空间">${spaces.map(s=>`<option value="${esc(s.id)}" ${s.id===space.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`);
     main.innerHTML=`<div class="workspace">
       <div class="heading"><div><h1>${esc(space.name)}</h1><p>${space.links.length} 个关联项目 <b>·</b> ${space.links.reduce((n,p)=>n+p.roots.length,0)} 个目录</p></div>
-      <div class="row">${btn('config','空间设置','edit','light',space.id)}${btn('new','新建需求','plus','primary')}</div></div>
+      <div class="row">${btn('models','阶段模型','branch','light')}${btn('config','空间设置','edit','light',space.id)}${btn('new','新建需求','plus','primary')}</div></div>
+      <div class="model-strip"><span>规划 <strong data-stage="plan"></strong></span><span>执行 <strong data-stage="run"></strong></span></div>
       <div class="tools"><button class="tab on" data-act="tasks">${icon('board')} 需求看板</button>
       <button class="tab" data-act="chat">${icon('chat')}协调对话</button>
       <button class="tab" data-act="projects">${icon('folder')} 关联项目</button><i></i>
       <label class="search compact">${icon('search')}<input type="search" id="q" placeholder="搜索需求或项目"></label>
       <select id="filter" aria-label="按项目筛选"><option value="">全部项目</option>${space.links.map(l=>`<option value="${esc(l.id)}">${esc(projects.find(p=>p.id===l.id)?.label)}</option>`).join('')}</select>
       ${mini('refresh','刷新并核对仓库','refresh')}</div><div id="content"></div>${composeBar()}</div>`;
-    render();talk.setup();
+    render();talk.setup();paintModels();fetchModels();
   }
   async function enter(id){view(await rpc({op:'list',space:id}));}
   function card(fid,f){
@@ -264,7 +307,7 @@ function createBoard(root,rpc,close){
     else {
       if(source)fillDraft(proposal||{...f,tasks:Object.entries(f.tasks).map(([target,t])=>({target,...t}))},true);
       get('#feature-name').focus();
-      await talk.setupForm(fid,source);
+      paintModels();await talk.setupForm(fid,source);
     }
   }
   function collect(){
@@ -304,6 +347,7 @@ function createBoard(root,rpc,close){
        const waiting=t.after.filter(d=>f.tasks[d]?.state!=='review'),idle=!['planning','running'].includes(t.state);
        return `<section class="job"><div class="row"><code>${esc(k)}</code><i></i><em class="${['blocked','stale'].includes(t.state)?'red':''}">${states[t.state]}</em></div>
        <p class="copy">${esc(t.scope)}</p>${waiting.length?`<p>等待 ${esc(waiting.join('、'))}</p>`:''}
+       ${receiptModels(t)}
        ${t.summary?`<div class="summary">${esc(t.summary)}</div>`:''}
        ${t.risk?`<p class="red">${esc(t.risk)}</p>`:''}
        <details data-key="${esc(k)}" ${expanded.includes(k)?'open':''}><summary>方案、测试与操作记录</summary>
@@ -329,7 +373,8 @@ function createBoard(root,rpc,close){
       <label class="check"><input type="checkbox" class="preserve" value="${esc(key)}">保留现有工作区修改</label>
       <small>仅对本次快照生效。工作区变化后需重新只读规划。</small>`;
   }
-  function confirmation(op,k,proposal=null){
+  async function confirmation(op,k,proposal=null){
+    if(['plan','run','revise'].includes(op))await fetchModels();
     const f=features[focusId],targets=proposal?.targets||(k?[k]:eligibleTargets(f,op));
     const writes=op==='run'||op==='revise';
     const labels={plan:'只读规划',run:'确认执行',revise:'定向返工',verify:'登记联测',accept:'验收需求'};
@@ -337,10 +382,13 @@ function createBoard(root,rpc,close){
       op==='verify'?`<p>只登记已完成的真实联测。项目自测无法替代联测。</p><label class="field">联测结果<select id="verdict"><option value="fail">未通过</option><option value="pass">已通过</option></select></label>
       <label class="field">联测证据<textarea id="evidence" rows="4" placeholder="测试环境、用例、命令及实际结果"></textarea></label>`:
       `<p>${op==='plan'?'调用 Codex 分析所选项目，不修改仓库。':'将调用 Codex 修改以下仓库并运行自测。请先核对范围和方案。'}</p>
+      <label class="field model-field">本次${writes?'执行':'规划'}模型${selector(writes?'run':'plan','turn-model')}</label>
+      <small>仅本批生效，不更改空间设置。</small>
+      ${modelError?`<p class="red">${esc(modelError)}</p>`:''}
       ${targets.map(t=>`<div class="job"><strong>${esc(t)}</strong><p>${esc(f.tasks[t].roots.join(' · '))}</p>
       <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div>${writes?existingChanges(t,f.tasks[t]):''}</div>`).join('')}
       <label class="field">${op==='revise'?'返工要求':'补充指令（可选）'}<textarea rows="3" id="note" placeholder="只会发给本次列出的项目">${esc(proposal?.note)}</textarea></label>
-      <label class="check"><input type="checkbox" id="auto-summary" ${proposal?'checked':''}>完成后由协调 Agent 汇总本批回执</label>
+      <label class="check"><input type="checkbox" id="auto-summary" ${proposal?'checked':''}>完成后汇总本批回执 · ${esc(modelName("chat"))}</label>
       ${writes?'<p class="red">仅本次授权上列仓库写入。若任务或工作区变化，需重新核对。</p>':''}`;
     modal(labels[op],`<div class="body"><h3>${esc(focusId+' · '+f.title)}</h3>${body}</div>${footer('confirm',op==='verify'?'保存结果':op==='accept'?'确认验收':writes?'确认修改代码':'确认只读派发','back')}`);
     const checks=all('.preserve');
@@ -362,7 +410,7 @@ function createBoard(root,rpc,close){
     const note=get('#note').value.trim();
     if(op==='revise'&&!note)throw Error('请填写返工要求');
     const preserve=Object.fromEntries(all('.preserve:checked').map(c=>[c.value,features[focusId].tasks[c.value].stamp]));
-    return mutate({op,targets,note,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
+    return mutate({op,targets,note,model:get("#turn-model").value,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
   }
   async function mutate(payload){
     const ids=payload.op==='new'?{}:{fid:focusId,rev:features[focusId].rev};
@@ -381,7 +429,7 @@ function createBoard(root,rpc,close){
     if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
-    if(JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)){
+    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)){
       load(reply);render();if(focusId&&get('.drawer'))detail(focusId);
     }
     if(force)notify('已更新任务和工作区状态');
@@ -393,6 +441,8 @@ function createBoard(root,rpc,close){
     if(act==='exit'){close();return;}
     execute(async()=>{
       switch(act){
+        case 'models':return modelSettings();
+        case 'save-models':return saveModels();
         case 'home':return home();
         case 'new-space':return configure();
         case 'config':return configure(spaces.find(s=>s.id===id));
@@ -414,7 +464,7 @@ function createBoard(root,rpc,close){
         case 'detail':return detail(id);
         case 'dismiss':return dismiss();
         case 'back':return detail(focusId);
-        case 'refresh':return update(true);
+        case 'refresh':return Promise.all([update(true),fetchModels(true)]);
         case 'plan':case 'run':case 'revise':case 'accept':case 'verify':return confirmation(act,id);
         case 'confirm':return submit();
       }

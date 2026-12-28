@@ -48,12 +48,14 @@ class CoordinatorFlowTests(unittest.TestCase):
     def converse(self, **kw):
         tid = kw["thread_id"] or "coord-" + str(len(self.turns))
         kw["on_bound"](tid)
+        kw["on_model"](kw["model"] or "default")
         self.turns.append((tid, kw["prompt"]))
         return self.script.popleft()
 
     def worker(self, **kw):
         name = Path(kw["cwd"]).name
         kw["on_bound"](kw["thread_id"] or "worker-" + name)
+        kw["on_model"](kw["model"] or "default")
         self.work.append((name, kw["write"], kw["thread_id"]))
         if not kw["write"] and not kw["thread_id"]:
             self.barrier.wait()  # Sequential execution would block here and fail the test.
@@ -81,11 +83,18 @@ class CoordinatorFlowTests(unittest.TestCase):
             m["role"] == "assistant" and expected in m["text"] for m in d["messages"]))
 
     def test_parallel_planning_summary_and_real_write_gate(self):
+        self.api._models = lambda: dict(options=[dict(id=x) for x in ("reader", "coordinator")])
+        initial = self.call("list")["models"]
+        self.call("setModels", previous=initial, models=dict(initial, plan="reader", chat="coordinator"))
         self.script.extend([answer("分两项核查", action="draft", **self.draft),
                             answer("两项回执到齐")])
         result = self.call("dialog", mode="chat", text="先拆解并只读核查", auto=True)
         self.assertEqual(result["session"], "main")
-        self.wait_reply("main", "两项回执到齐")
+        history = self.wait_reply("main", "两项回执到齐")
+        self.assertEqual([m["model"] for m in history["messages"] if m["role"] == "assistant"],
+                         ["coordinator", "coordinator"])
+        for task in self.call("list")["features"]["F1"]["tasks"].values():
+            self.assertEqual(task["models"]["plan"]["actual"], "reader")
         self.assertCountEqual(self.work, [("api", False, ""), ("web", False, "")])
         self.assertEqual(len(self.turns), 2)
         self.assertEqual(self.turns[0][0], self.turns[1][0])
@@ -119,6 +128,9 @@ class CoordinatorFlowTests(unittest.TestCase):
         self.assertEqual(self.api.saved_feature(self.sid, "F1"), updated)
 
     def test_refinement_has_its_own_thread_and_does_not_apply_changes(self):
+        self.api._models = lambda: dict(options=[dict(id="writer")])
+        initial = self.call("list")["models"]
+        self.call("setModels", previous=initial, models=dict(initial, refine="writer"))
         raw = dict(title="原始标题", description="页面没有内容", criteria="", tasks=[])
         inputs = dict(mode="refine", draft=raw, guidance="写清空数组和加载失败的区别")
         self.script.extend([answer("请补充空态场景"), answer("这是可选优化稿", action="draft", **self.draft),
@@ -131,7 +143,9 @@ class CoordinatorFlowTests(unittest.TestCase):
         self.call("dialog", text="成功但返回空数组", session=rid, **inputs)
         saved = self.wait_reply(rid, "这是可选优化稿")
         self.call("dialog", mode="chat", text="只给草稿，先不派发", auto=False)
-        self.wait_reply("main", "仅提供拆解建议")
+        chat = self.wait_reply("main", "仅提供拆解建议")
+        self.assertEqual(saved["messages"][-1]["model"], "writer")
+        self.assertEqual(chat["messages"][-1]["model"], "default")
         self.assertEqual(self.turns[0][0], self.turns[1][0])
         self.assertNotEqual(self.turns[1][0], self.turns[2][0])
         self.assertEqual(self.history(rid)["messages"], saved["messages"])

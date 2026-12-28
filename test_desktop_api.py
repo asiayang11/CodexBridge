@@ -42,6 +42,7 @@ class DashboardTests(unittest.TestCase):
     def fake(self, **kw):
         name = Path(kw["cwd"]).name
         kw["on_bound"](kw["thread_id"] or "tid-" + name)
+        kw["on_model"](kw["model"] or "default")
         self.calls.append(kw)
         if not self.gate.wait(10):
             raise RuntimeError("fixture timeout")
@@ -70,6 +71,39 @@ class DashboardTests(unittest.TestCase):
 
     def all_at(self, state):
         self.until(lambda: all(t["state"] == state for t in self.current()["tasks"].values()))
+
+    def test_stage_models_and_one_time_override(self):
+        self.api._models = lambda: dict(options=[dict(id=x) for x in ("fast", "deep", "other")])
+        initial = self.call("list")["models"]
+        settings = dict(initial, plan="fast", run="deep")
+        with self.assertRaisesRegex(ValueError, "不可用"):
+            self.call("setModels", previous=initial, models=dict(settings, plan="invalid"))
+        self.call("setModels", previous=initial, models=settings)
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            self.call("setModels", previous=initial, models=initial)
+        other = self.call("spaceNew", name="独立空间", links=self.links)["space"]
+        self.assertEqual(self.call("list", space=other)["models"], initial)
+        self.call("new", **dict(self.draft, tasks=self.tasks[:1]))
+        batch = dict(targets=["@bytesite"], confirm=True)
+        with self.assertRaisesRegex(ValueError, "不可用"):
+            self.update("plan", **batch, model="unknown")
+        self.update("plan", **batch)
+        self.all_at("planned")
+        self.assertEqual(self.calls[-1]["model"], "fast")
+        self.update("plan", **batch, model="")
+        self.all_at("planned")
+        with self.assertRaises(ValueError):
+            self.update("run", targets=batch["targets"], model="other")
+        self.update("run", **batch, model="other")
+        self.all_at("review")
+        self.update("revise", **batch, note="补用例")
+        self.all_at("review")
+        self.assertEqual([c["model"] for c in self.calls], ["fast", "", "other", "deep"])
+        self.assertEqual(self.call("list")["models"], settings)
+        receipt = self.current()["tasks"]["@bytesite"]["models"]
+        self.assertEqual(receipt["plan"], dict(requested="", actual="default"))
+        self.assertEqual(receipt["run"]["actual"], "other")
+        self.assertEqual(receipt["revise"]["actual"], "deep")
 
     def test_draft_is_atomic_editable_and_versioned(self):
         info = self.call("list")

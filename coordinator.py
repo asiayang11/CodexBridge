@@ -221,7 +221,10 @@ class Coordinator:
             cwd = self.board.base / ".bridge" / "dialog-workdir" / sid / session
             cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
             prompt = prompts.prompt(mode, space, text, draft=draft, guidance=guidance, fid=fid, targets=targets)
+            model = api._settings(space)["refine" if mode == "refine" else "chat"]
+            reported = []
             raw = (self.converse or transport.converse)(
+                model=model, on_model=reported.append,
                 cwd=str(cwd.resolve()), prompt=prompt, thread_id=d["thread"], schema=prompts.schema(mode),
                 on_bound=lambda tid: self._bind(sid, session, token, tid))
             output = prompts.parse(mode, raw)
@@ -233,7 +236,8 @@ class Coordinator:
                 if expected:
                     self._check_batch(live[sid], fid, expected)
                 item = _message(d, "assistant", output["reply"], proposal=proposal, batch=bool(expected),
-                                spaceRev=api._space_rev(sid, space), fid=fid)
+                                spaceRev=api._space_rev(sid, space), fid=fid,
+                                model=reported[-1] if reported else "", stage=mode)
                 if send:
                     d["phase"] = "准备只读派发"
                 else:
@@ -287,7 +291,7 @@ class Coordinator:
                         require(all(f["tasks"][k]["state"] in {"todo","planned","stale"} for k in targets),
                                 "受阻或已执行的任务需手动核对，未自动重试")
                 args = SimpleNamespace(cmd="plan", space=sid, fid=fid, targets=targets,
-                                       note=p["note"], allow_dirty=False)
+                                       note=p["note"], allow_dirty=False, model=api._settings(space)["plan"])
                 occupied = list(bridge.all_features(self.board.base, boards, spaces=True))
                 jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
                 item["used"] = fid
@@ -311,7 +315,7 @@ class Coordinator:
         batches[batch] = dict(token=batch, pid=os.getpid(), fid=args.fid, ready=False,
                               jobs={k:tasks[k]["job"] for k in args.targets})
         label = {"plan":"只读规划", "run":"已确认执行", "revise":"已确认返工"}[args.cmd]
-        _message(d, "system", f"{args.fid} · {label} · " + "、".join(args.targets), fid=args.fid, batch=True)
+        _message(d, "system", f"{args.fid} · {label} · " + "、".join(args.targets) + " · " + (args.model or "Codex 默认"), fid=args.fid, batch=True)
         return batch
 
     @staticmethod

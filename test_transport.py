@@ -28,6 +28,18 @@ if mode == 'probe':
     assert not sys.stdin.read()
     sys.exit()
 req = get()
+selected = None
+if req['method']=='model/list':
+    emit(id=req['id'],result=dict(data=[dict(model='hidden',hidden=True)],nextCursor='next'))
+    req=get()
+    assert req['params']['cursor']=='next'
+    emit(id=req['id'],result=dict(data=[dict(model='chosen',displayName='Friendly')]))
+    selected='chosen'
+    req=get()
+elif req['method']=='config/read' and 'cwd' not in req['params']:
+    emit(id=req['id'],result=dict(config=dict(model='default')))
+    selected='default'
+    req=get()
 writing = mode in ('write', 'extra-root', 'open-tmp')
 if not writing:
     assert req['method'] == 'config/read' and req['params']==dict(cwd=cwd,includeLayers=False)
@@ -54,6 +66,7 @@ if mode == 'error':
     emit(id=req['id'], error={'code':-1,'message':'secret'})
     sys.exit()
 p = req['params']
+assert p.get('model') == selected
 assert 'projectId' not in p and p['approvalPolicy'] == 'never'
 if mode in ['resume', 'wrong-id', 'wrong-dir', 'busy','chat-resume']:
     assert req['method'] == 'thread/resume' and p['threadId'] == 'thread' and 'cwd' not in p
@@ -69,7 +82,7 @@ if writing:
     sandbox.update(writableRoots=[cwd,other],excludeSlashTmp=mode != 'open-tmp',excludeTmpdirEnvVar=True)
     if mode == 'extra-root':
         sandbox['writableRoots'].append('/')
-emit(id=req['id'], result=dict(thread=thread, cwd=cwd, approvalPolicy='never',sandbox=sandbox,
+emit(id=req['id'], result=dict(thread=thread, model=selected, cwd=cwd, approvalPolicy='never',sandbox=sandbox,
                               runtimeWorkspaceRoots=[cwd] if mode=='chat-root' else []))
 req = get()
 if not writing:
@@ -87,6 +100,10 @@ assert open(bound).read() == 'thread'
 assert req['method'] == 'turn/start'
 p = req['params']
 assert p['threadId'] == 'thread' and p['sandboxPolicy']==sandbox and p['approvalPolicy']=='never'
+assert p.get('model') == selected
+if selected:
+    notify('model/rerouted',threadId='thread',turnId='other',toModel='ignore')
+    notify('model/rerouted',threadId='thread',turnId='turn',toModel='fallback')
 assert p['input']==[dict(type='text',text='检查范围')]
 if mode in ('approval','chat-approval'):
     emit(id=req['id'],method='item/commandExecution/requestApproval',params={})
@@ -128,7 +145,7 @@ notify('turn/completed',threadId='thread',
 
 
 class TransportTests(unittest.TestCase):
-    def run_case(self, mode):
+    def run_case(self, mode, **kwargs):
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as other:
             bound = os.path.join(cwd, "bound")
 
@@ -148,7 +165,16 @@ class TransportTests(unittest.TestCase):
                 return transport.execute(cwd=cwd, roots=[cwd, other], prompt="检查范围",
                                          thread_id="thread" if resume else "",
                                          write=mode in ("write", "extra-root", "open-tmp"), on_bound=on_bound,
-                                         timeout=0.25 if mode == "timeout" else 5)
+                                         timeout=0.25 if mode == "timeout" else 5, **kwargs)
+
+    def test_stage_model_start_resume_default_and_reroute(self):
+        for mode, choice in (("write", "chosen"), ("resume", "chosen"), ("resume", "")):
+            with self.subTest(mode=mode, choice=choice):
+                models = []
+                self.assertEqual(self.run_case(mode, model=choice, on_model=models.append), "last")
+                self.assertEqual(models, [choice or "default", "fallback"])
+        with self.assertRaisesRegex(RuntimeError, "不可用"):
+            self.run_case("new", model="hidden")
 
     def test_probe(self):
         self.assertEqual(self.run_case("probe"), "mock")

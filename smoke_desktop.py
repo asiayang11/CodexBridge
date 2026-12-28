@@ -27,12 +27,14 @@ def fixtures(base):
 
 
 def worker(**args):
+    args["on_model"](args["model"] or "fast")
     args["on_bound"](args["thread_id"] or str(uuid.uuid4()))
     return json.dumps(dict(status="passed" if args["write"] else "planned",
                            summary="模拟回执 · 核对接口和空值场景", tests="fixture", risk=""))
 
 
 def conversation(**args):
+    args["on_model"](args["model"] or "fast")
     args["on_bound"](args["thread_id"] or str(uuid.uuid4()))
     snapshot = json.loads(args["prompt"].splitlines()[-1])
     data = dict(action="chat", reply="两项规划已返回，请检查契约和空值场景。", note="", fid="", targets=[],
@@ -145,6 +147,13 @@ def exercise(app):
         click('[data-root="1"][data-n="1"]')
         shot('create')
         click('save-space')
+        click('models')
+        wait(lambda:js(locate('#model-plan')+'!=null'))
+        js(locate('#model-plan')+'.value="fast"')
+        js(locate('#model-run')+'.value="deep"')
+        shot('models')
+        click('save-models')
+        wait(lambda:js(locate('[data-stage=run]')+'.textContent=="deep"'))
         local = app.api.base / 'web-console' / 'local.txt'
         local.write_text('fixture')
         click('new')
@@ -156,10 +165,13 @@ def exercise(app):
         click('.task-line:last-child .scope','统一响应字段')
         click('save-feature')
         click('[data-act=plan][data-id=""]')
+        wait(lambda:js(locate('#turn-model')+'?.value=="fast"'))
         click('confirm')
         wait(lambda:js(locate('[data-act=run]')+'!=null'))
         shot('details')
         click('[data-act=run][data-id=""]')
+        wait(lambda:js(locate('#turn-model')+'?.value=="deep"'))
+        shot('execution')
         assert js(locate('[data-act=confirm]')+'.disabled')
         assert js(locate('.job details')+'.textContent.includes("local.txt")')
         click('.preserve')
@@ -258,7 +270,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="bridge-test-") as tmp:
         base = Path(tmp).resolve()
         catalog = fixtures(base)
-        api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation)
+        api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation,
+                        models=lambda: dict(options=[dict(id=x, label=x) for x in ("fast", "deep")], default="fast"))
         app = Launcher(base / 'Desktop', api)
         try:
             exercise(app)

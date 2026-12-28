@@ -203,3 +203,15 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}
   .compose .agent-link{font-size:12px;padding:4px}
   .compose{padding-bottom:10px}
 }
+.model-strip{display:flex;gap:8px 18px;flex-wrap:wrap;margin:-12px 0 15px;color:var(--muted);font-size:12px}
+.model-strip strong{color:var(--ink);margin-left:4px;overflow-wrap:anywhere}
+.model-field{grid-template-columns:minmax(120px,1fr) minmax(0,2fr);align-items:center}
+.model-field select{width:100%}
+.agent-link span{color:var(--muted);font-size:12px;max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace .heading .row{flex-wrap:wrap}
+@container(max-width:780px){
+  .agent-link span{display:none}
+  .model-strip{margin:0 0 10px}
+  .workspace .heading{flex-wrap:wrap}
+  .model-field{grid-template-columns:1fr}
+}
