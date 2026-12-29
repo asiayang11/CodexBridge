@@ -110,13 +110,19 @@ def _space(data, sid):
     return data[sid]
 
 
+def _archived_refiner(space, session):
+    return any(a.get("refiner") == session for f in space["features"].values() for a in f.get("archives", []))
+
+
 def _space_rev(sid, space):
     return _revision(sid, space["name"], space["links"], space["routes"])
 
 
 def _spaces(data):
     return dict(spaces=[dict(id=sid, name=s["name"], links=s["links"], rev=_space_rev(sid, s),
-                             count=len(s["features"])) for sid, s in data.items()])
+                             count=sum(not f.get("closed") for f in s["features"].values()),
+                             closedCount=sum(bool(f.get("closed")) for f in s["features"].values()))
+                        for sid, s in data.items()])
 
 
 def _save_space(data, req, op, catalog):
@@ -137,7 +143,7 @@ def _save_space(data, req, op, catalog):
     for fid, feature in features.items():
         for target, task in feature["tasks"].items():
             require((target, tuple(task["roots"])) in reserved,
-                    f"{fid} 仍在使用 {target}，请保留原项目与目录")
+                    f"{fid} 仍在使用 {target}，请保留原目录或先关闭该需求")
     require(not any(key != sid and s["name"] == name and s["links"] == links for key, s in data.items()),
             "相同的协作空间已存在")
     data[sid] = dict(old, name=name, links=links, routes=routes, features=features)
@@ -277,7 +283,8 @@ class Dashboard:
             return _view(sid, _space(bridge.read_state(self.base, spaces=True), sid))
 
         require(op in ("spaceNew", "spaceEdit", "refresh", "new", "edit", "add", "plan", "run",
-                       "revise", "verify", "accept", "confirm-access"), "不支持此看板操作")
+                       "revise", "verify", "accept", "confirm-access", "closeFeature", "reopenFeature"),
+                "不支持此看板操作")
         override = None
         if op in ("plan", "run", "revise") and "model" in req:
             override = (_text(req, "model", optional=True), _text(req, "effort", optional=True))
@@ -285,7 +292,9 @@ class Dashboard:
                 _validate_selection(self._models(), *override)
             req.pop("model")
             req.pop("effort", None)
-        catalog = {} if op == "confirm-access" else _catalog(self._catalog)
+        # Detaching must also work when the old project no longer exists in Codex.
+        local = op in ("confirm-access", "closeFeature", "reopenFeature")
+        catalog = {} if local else _catalog(self._catalog)
         jobs = []
         batch = None
         with self._writes:
@@ -309,6 +318,11 @@ class Dashboard:
                     req.pop("fid")
                     feature = bridge.feature(data, fid)
                     require(req.pop("rev", None) == _revision(sid, fid, feature), "需求已更新，请刷新后再操作")
+                    if op in ("closeFeature", "reopenFeature"):
+                        require(req.keys() == {"confirm"} and req["confirm"] is True, "请确认关闭或重新打开需求")
+                        bridge.set_closed(feature, op == "closeFeature")
+                        return dict(_view(sid, space), fid=fid)
+                    require(not feature.get("closed"), "需求已关闭，请先重新打开")
                     require(not feature["accepted"], "需求已验收")
                     require("token" not in (feature["verification"] or {}), "联测进行中，请等待结果")
 
@@ -331,7 +345,8 @@ class Dashboard:
                     ref = req.get("refiner")
                     if ref:
                         require(isinstance(ref, str) and ref != "main" and ref in space.get("dialogs", {})
-                                and not any(other.get("refiner") == ref for key, other in data.items() if key != fid),
+                                and not any(other.get("refiner") == ref for key, other in data.items() if key != fid)
+                                and not _archived_refiner(space, ref),
                                 "请选择本需求的独立优化会话")
                     if op == "edit":
                         require(all(t["state"] == "todo" for t in feature["tasks"].values()),
@@ -343,7 +358,11 @@ class Dashboard:
                                 else:
                                     req.setdefault(key, feature[key])
                     draft = _draft(req, route)
-                    require(not any(f == draft for k, f in data.items() if k != fid), "相同草稿已存在")
+                    require(not any({k:v for k,v in other.items() if k not in ("archives", "closed")} == draft
+                                    for key, other in data.items() if key != fid and not other.get("closed")),
+                            "相同草稿已存在")
+                    if op == "edit" and feature.get("archives"):
+                        draft.update(archives=feature["archives"], closed=False)
                     data[fid] = draft
                 elif op == "add":
                     bridge.add(feature, *_task(req), route=route)

@@ -135,6 +135,72 @@ class CoordinatorFlowTests(unittest.TestCase):
         self.assertEqual(self.work[2:], [("web", True, "worker-web")])
         self.assertEqual(self.api.saved_feature(self.sid, "F1"), updated)
 
+    def test_close_retires_plan_suggestion_even_if_same_projects_are_reassigned(self):
+        self.call("new", **self.draft)
+        self.script.append(answer("核对项目", action="plan", fid="F1", targets=["@web"]))
+        self.call("dialog", mode="chat", text="分析 F1")
+        msg = self.wait_reply("main", "核对项目")["messages"][-1]
+        self.call("closeFeature", fid="F1", rev=msg["proposal"]["rev"], confirm=True)
+        self.assertFalse(self.history("main")["messages"][-1]["proposal"])
+        with self.assertRaisesRegex(ValueError, "已关闭"):
+            self.call("dialog", mode="summary", fid="F1")
+        with self.assertRaisesRegex(ValueError, "已关闭"):
+            self.call("adopt", message=msg["id"], confirm=True)
+        closed = self.api.saved_feature(self.sid, "F1")
+        self.call("reopenFeature", fid="F1", rev=closed["rev"], confirm=True)
+        empty = self.api.saved_feature(self.sid, "F1")
+        with self.assertRaisesRegex(ValueError, "分配项目"):
+            self.call("dialog", mode="summary", fid="F1")
+        self.call("edit", fid="F1", rev=empty["rev"], **self.draft)
+        with self.assertRaisesRegex(ValueError, "已更新"):
+            self.call("adopt", message=msg["id"], confirm=True)
+        self.assertFalse(self.work)
+
+    def test_close_discards_pending_manual_and_automatic_summaries(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def summary(**kw):
+            entered.set()
+            if not release.wait(8):
+                raise RuntimeError("summary timeout")
+            return answer("旧结果不应发布")
+
+        self.api.coord.converse = summary
+        self.call("new", **self.draft)
+        for automatic in (True, False):
+            with self.subTest(automatic=automatic):
+                entered.clear()
+                release.clear()
+                feature = self.api.saved_feature(self.sid, "F1")
+                if automatic:
+                    self.call("plan", fid="F1", rev=feature["rev"], targets=["@web","@api"],
+                              confirm=True, summarize=True)
+                else:
+                    self.call("edit", fid="F1", rev=feature["rev"], **self.draft)
+                    self.call("dialog", mode="summary", fid="F1")
+                self.assertTrue(entered.wait(5))
+                feature = self.api.saved_feature(self.sid, "F1")
+                self.call("closeFeature", fid="F1", rev=feature["rev"], confirm=True)
+                closed = self.api.saved_feature(self.sid, "F1")
+                self.call("reopenFeature", fid="F1", rev=closed["rev"], confirm=True)
+                release.set()
+                done = self.wait_for(lambda: self.history("main"), lambda d: not d["busy"])
+                self.assertIn("回执已变化", done["messages"][-1]["text"])
+                self.assertNotIn("旧结果不应发布", str(done))
+
+    def test_archived_refinement_cannot_continue_after_reopening(self):
+        self.script.append(answer("已优化"))
+        request = dict(mode="refine", text="优化描述", draft=self.draft)
+        rid = self.call("dialog", **request)["session"]
+        previous = self.wait_reply(rid, "已优化")
+        feature = self.call("new", refiner=rid, **self.draft)["features"]["F1"]
+        for op in ("closeFeature", "reopenFeature"):
+            feature = self.call(op, fid="F1", rev=feature["rev"], confirm=True)["features"]["F1"]
+            with self.assertRaisesRegex(ValueError, "归档"):
+                self.call("dialog", session=rid, **request)
+            self.assertEqual(self.history(rid), previous)
+
     def test_refinement_has_its_own_thread_and_does_not_apply_changes(self):
         self.api._models = lambda: dict(options=[dict(id="writer")])
         initial = self.call("list")["models"]

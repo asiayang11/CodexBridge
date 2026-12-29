@@ -7,6 +7,7 @@ const lines={
   layers:'<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
   plus:'<path d="M5 12h14M12 5v14"/>',
   search:'<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+  archive:'<path d="M3 4h18v4H3zM5 8v12h14V8m-9 4h4"/>',
   close:'<path d="m6 6 12 12M6 18 18 6"/>',
   folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>',
   board:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/>',
@@ -45,6 +46,8 @@ function createBoard(root,rpc,close){
     screen=name;
     all('.tab').forEach(el=>el.classList.toggle('on',el.dataset.act===(name==='board'?'tasks':name)));
     get('.workspace').classList.toggle('chatting',screen==='chat');
+    get('#filter').hidden=screen==='closed';
+    get('#q').placeholder=screen==='closed'?'搜索已关闭需求':'搜索需求或项目';
     render();
     if(screen==='chat')talk.redraw();
   }
@@ -152,7 +155,7 @@ function createBoard(root,rpc,close){
       <div class="tiles">${spaces.map((s,i)=>`<article class="tile">
       <div class="row"><span class="emblem tint${i%4}">${icon('layers',21)}</span><i></i>${mini('config','空间设置','edit',s.id)}</div>
       <button class="tile-open" data-act="enter" data-id="${esc(s.id)}">${esc(s.name)}</button>
-      <p>${s.links.length} 个项目 <b>·</b> ${s.links.reduce((n,l)=>n+l.roots.length,0)} 个目录 <b>·</b> ${s.count} 项需求</p>
+      <p>${s.links.length} 个项目 <b>·</b> ${s.links.reduce((n,l)=>n+l.roots.length,0)} 个目录 <b>·</b> ${s.count} 项需求${s.closedCount?` <b>·</b> ${s.closedCount} 已关闭`:''}</p>
       <div class="pills">${s.links.slice(0,3).map(l=>`<code>${esc(baseName(l.roots[0]))}</code>`).join('')}${s.links.length>3?'…':''}</div></article>`).join('')}</div></div>`;
   }
   async function configure(existing=null){
@@ -235,7 +238,8 @@ function createBoard(root,rpc,close){
       <div class="model-strip"><span>规划 <strong data-stage="plan"></strong></span><span>执行 <strong data-stage="run"></strong></span></div>
       <div class="tools"><button class="tab on" data-act="tasks">${icon('board')} 需求看板</button>
       <button class="tab" data-act="chat">${icon('chat')}协调对话</button>
-      <button class="tab" data-act="projects">${icon('folder')} 关联项目</button><i></i>
+      <button class="tab" data-act="projects">${icon('folder')} 关联项目</button>
+      <button class="tab" data-act="closed">${icon('archive')} 已关闭 <span id="closed-count"></span></button><i></i>
       <label class="search compact">${icon('search')}<input type="search" id="q" placeholder="搜索需求或项目"></label>
       <select id="filter" aria-label="按项目筛选"><option value="">全部项目</option>${space.links.map(l=>`<option value="${esc(l.id)}">${esc(projects.find(p=>p.id===l.id)?.label)}</option>`).join('')}</select>
       ${mini('refresh','刷新并核对仓库','refresh')}</div><div id="content"></div>${composeBar()}</div>`;
@@ -255,11 +259,26 @@ function createBoard(root,rpc,close){
   }
   function render(){
     const content=get('#content');if(!content)return;
+    const closed=Object.entries(features).filter(([,f])=>f.closed);
+    get('#closed-count').textContent=closed.length||'';
     if(screen==='chat'){
       if(!get('#transcript'))content.innerHTML=conversationPane();
       return;
     }
     const q=query.toLowerCase(),sx=content.scrollLeft,sy=content.scrollTop;
+    if(screen==='closed'){
+      const matches=closed.filter(([id,f])=>[id,f.title,f.description,f.criteria].join(' ').toLowerCase().includes(q))
+        .sort(([,a],[,b])=>b.archives.at(-1).closedAt.localeCompare(a.archives.at(-1).closedAt));
+      content.innerHTML=`<section class="closed-list">${matches.map(([id,f])=>{
+        const round=f.archives.at(-1);
+        return `<button class="closed-row" data-act="detail" data-id="${esc(id)}">
+          <code>${esc(id)}</code><span><strong>${esc(f.title)}</strong>
+          <small>${esc(round.closedAt.slice(0,16).replace('T',' '))} 关闭 · 已解除 ${Object.keys(round.tasks).length} 项任务关联</small></span>
+          ${icon('right')}</button>`;
+      }).join('')||`<p class="empty">${q?'没有匹配的已关闭需求':'暂无已关闭的需求'}</p>`}</section>`;
+      content.scrollTop=sy;
+      return;
+    }
     if(screen==='projects'){
       content.innerHTML=`<div class="project-grid">${space.links.filter(l=>!filter||filter===l.id).map(l=>{
         const items=projects.filter(p=>p.id===l.id),name=items[0]?.label;
@@ -270,6 +289,7 @@ function createBoard(root,rpc,close){
       return;
     }
     const rows=Object.entries(features).reverse().filter(([id,f])=>{
+      if(f.closed)return false;
       const keys=Object.keys(f.tasks);
       return [id,f.title,f.criteria,...keys].join(' ').toLowerCase().includes(q) &&
         (!filter||keys.some(k=>projects.some(p=>p.target===k&&p.id===filter)));
@@ -319,7 +339,9 @@ function createBoard(root,rpc,close){
   }
   async function form(fid='',add=false,proposal=null){
     focusId=fid;const f=features[fid];const source=proposal||f;
-    modal(add?'追加项目任务':f?'编辑需求':'新建需求',`<div class="body">
+    const assigning=f?.archives?.length&&!Object.keys(f.tasks).length&&!add;
+    modal(add?'追加项目任务':assigning?fid+' · 重新分析与分配':f?'编辑需求':'新建需求',`<div class="body">
+      ${assigning?'<p>已重新打开。请按当前项目确认分工，保存后再派发只读规划。</p>':''}
       ${add?'<div id="add-only"></div>':`<label class="field">需求名称<input id="feature-name" placeholder="描述要交付的功能" maxlength="140" value="${esc(f?.title)}"></label>
       <label class="field">需求描述<textarea id="description" rows="3" maxlength="12000" placeholder="先写下你想解决的问题、场景或限制，协调 Agent 可以帮你补充细节。"></textarea></label>
       <details class="original" ${source?.original?'':'hidden'}><summary>最初的描述</summary><p class="copy" id="raw-text">${esc(source?.original)}</p></details>
@@ -357,8 +379,21 @@ function createBoard(root,rpc,close){
       return (mode==='plan'?['todo','stale'].includes(t.state):t.state==='planned') && t.after.every(d=>f.tasks[d]?.state==='review');
     });
   }
-  function detail(id){
-    focusId=id;const f=features[id],items=Object.entries(f.tasks);
+  function roundBar(live,index){
+    if(!live.archives?.length)return '';
+    const options=live.archives.map((r,i)=>`<option value="${i}" ${index===i?'selected':''}>第 ${i+1} 轮 · ${esc(r.closedAt.slice(0,16).replace('T',' '))} 关闭</option>`).reverse();
+    const label=index>=0?'历史记录只读。旧项目、方案和测试结果已与当前需求解除关联。':
+      Object.keys(live.tasks).length?'':'请选择当前空间的项目，重新做只读规划后才能执行。';
+    return `<div class="round-bar row"><label>${live.closed?'已关闭':'需求记录'}
+      <select id="round" aria-label="查看需求历史">${live.closed?'':'<option value="-1">当前需求</option>'}${options.join('')}</select></label>
+      ${label?`<p>${label}</p>`:''}</div>`;
+  }
+  function detail(id,index=-1){
+    focusId=id;
+    const live=features[id];
+    if(live.closed&&index<0)index=live.archives.length-1;
+    const archive=live.archives?.[index], f=archive||live, items=Object.entries(f.tasks);
+    const locked=archive||f.accepted, busyJob=items.some(([,t])=>t.job||['planning','running'].includes(t.state))||f.verification?.token;
     const draft=items.every(([,t])=>t.state==='todo');
     const plan=eligibleTargets(f,'plan'),run=eligibleTargets(f,'run'),verify=stage(f)===2;
     const old=get('.drawer .body')?.scrollTop||0;
@@ -368,28 +403,34 @@ function createBoard(root,rpc,close){
       [el.closest('.activity').dataset.key,el.dataset.history]));
     const original=get('.drawer .original')?.open;
     modal(id+' · 需求详情',`<div class="body">
+     ${roundBar(live,index)}
      <h1>${esc(f.title)}</h1>
      ${f.description?`<p class="copy">${esc(f.description)}</p>`:''}
      ${f.original?`<details class="original" ${original?'open':''}><summary>最初的描述</summary><p class="copy">${esc(f.original)}</p></details>`:''}
      <h3>共同验收条件</h3><p class="copy">${esc(f.criteria)}</p>
-     <div class="row"><h3>项目任务 · ${items.length}</h3><i></i>${f.accepted?'':draft?btn('edit','编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>
+     <div class="row"><h3>${archive?'历史任务':'项目任务'} · ${items.length}</h3><i></i>${locked?'':draft?btn('edit',!items.length&&live.archives?'重新分配':'编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>
      ${items.map(([k,t])=>{
        const waiting=t.after.filter(d=>f.tasks[d]?.state!=='review'),idle=!['planning','running'].includes(t.state);
        return `<section class="job"><div class="row"><code>${esc(k)}</code><i></i><em class="${['blocked','stale'].includes(t.state)?'red':''}">${states[t.state]}</em></div>
        <p class="copy">${esc(t.scope)}</p>${waiting.length?`<p>等待 ${esc(waiting.join('、'))}</p>`:''}
        ${t.risk?`<p class="warning copy">${esc(t.risk)}</p>`:''}
        <div class="activity" data-key="${esc(k)}" data-selected="${esc(panels.get(k))}">${taskPanels(t,panels.get(k))}</div>
-       ${!f.accepted&&idle&&!waiting.length?`<div class="job-actions">${btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
+       ${!locked&&idle&&!waiting.length?`<div class="job-actions">${btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
         ${t.state==='planned'?btn('run','执行','','primary',k):''}
         ${t.plan&&['review','blocked'].includes(t.state)?btn('revise','定向返工','','light',k):''}</div>`:''}</section>`;
-     }).join('')||'<p>还没有任务。编辑需求即可分配项目。</p>'}
+     }).join('')||(archive?'<p>本轮未分配项目。</p>':live.archives?'':'<p>还没有任务。编辑需求即可分配项目。</p>')}
      ${f.verification?`<h3>${f.verification.passed?'联测通过':'联测未通过'}</h3><p class="copy">${esc(f.verification.evidence)}</p>`:''}
-     </div><div class="actions">${f.accepted?'<em>已验收</em>':''}
-     ${items.length?btn('summarize','汇总回执','chat','light',id):''}
-     ${plan.length?btn('plan','规划就绪项 · '+plan.length,'','primary'):''}
-     ${run.length?btn('run','执行已审方案 · '+run.length,'','primary'):''}
-     ${verify?btn('verify','登记联测','','light'):''}
-     ${verify&&f.verification?.passed?btn('accept','确认验收','check','primary'):''}</div>`,true);
+     </div><div class="actions">
+     ${!archive?btn('close-feature','关闭需求','archive','close-feature','',!!busyJob):''}
+     ${f.accepted?'<em>已验收</em>':''}
+     ${archive?(live.closed?btn('reopen-feature','重新打开','refresh','primary'):btn('current-round','返回当前需求','back','light')):
+       `${items.length?btn('summarize','汇总回执','chat','light',id):''}
+        ${plan.length?btn('plan','规划就绪项 · '+plan.length,'','primary'):''}
+        ${run.length?btn('run','执行已审方案 · '+run.length,'','primary'):''}
+        ${verify?btn('verify','登记联测','','light'):''}
+        ${verify&&f.verification?.passed?btn('accept','确认验收','check','primary'):''}`}
+     </div>`,true);
+    if(busyJob&&get('.close-feature'))get('.close-feature').title='请等待任务或联测结束后再关闭';
     for(const el of all('.drawer .activity')){
       if(filters.has(el.dataset.key))filterHistory(el,filters.get(el.dataset.key));
     }
@@ -399,6 +440,35 @@ function createBoard(root,rpc,close){
     get('.drawer .body').scrollTop=old;
   }
 
+  function confirmLifecycle(closing){
+    const f=features[focusId],targets=Object.keys(f.tasks);
+    const analyze=!closing&&projects.length>0;
+    const action=closing?'关闭需求':analyze?'重新打开并分析':'重新打开';
+    const message=closing?
+      `<p>关闭后，需求将从看板移到「已关闭」。原方案、测试和操作记录仅供回看。重新打开时需要重新分配和规划。</p>
+       ${targets.length?`<div class="pills">${targets.map(k=>`<code>${esc(k)}</code>`).join('')}</div>
+         <p>将解除本需求的 ${targets.length} 项任务关联。空间项目和仓库文件保持不变。</p>`:''}`:
+      `<p>保留原编号、最近关闭时的需求描述和验收条件。旧项目、会话和写入授权不会恢复。</p>
+       ${analyze?`<p>将用「需求优化」模型在新会话中根据当前项目重新分析分工。采用后仍需只读规划，确认后才能修改代码。</p>
+         <small>${esc(modelName('refine'))}</small>`:'<p>当前空间没有关联项目。重新打开后请先到空间设置添加项目，再重新分配和规划。</p>'}`;
+    modal(action,`<div class="body"><h3>${esc(focusId+' · '+f.title)}</h3>${message}</div>${footer('confirm',action,'back')}`);
+    pending={op:closing?'closeFeature':'reopenFeature',rev:f.rev,analyze};
+  }
+  async function changeLifecycle(){
+    const {op,rev,analyze}=pending;
+    const id=focusId;
+    load(await rpc({op,space:space.id,fid:id,rev,confirm:true}));
+    dismiss();
+    if(op==='closeFeature'){
+      render();notify(id+' 已移至「已关闭」');return;
+    }
+    query='';filter='';get('#q').value='';get('#filter').value='';
+    switchPanel('board');
+    if(!analyze||!projects.length){detail(id);notify(id+' 已重新打开，请重新分配项目');return;}
+    await form(id);
+    get('#refine-input').value='需求已重新打开。请仅基于当前关联项目重新分析分工、依赖和验收条件，给出完整草稿。旧的分工和结论均需重新核对。';
+    await talk.action('refine');
+  }
   function existingChanges(key,t){
     if(!t.files?.length||t.owned===t.stamp)return '';
     return `<details><summary>已有修改 · ${t.files.length} 项，展开核对文件</summary>
@@ -436,6 +506,7 @@ function createBoard(root,rpc,close){
   let pending;
   async function submit(){
     const {op,targets}=pending;
+    if(op==='closeFeature'||op==='reopenFeature')return changeLifecycle();
     if(op==='verify'){
       const evidence=get('#evidence').value.trim();
       if(!evidence)throw Error('请填写联测证据');
@@ -458,14 +529,14 @@ function createBoard(root,rpc,close){
     notify(['plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
   }
   async function update(force=false){
-    if(!active||!space||!['board','projects','chat'].includes(screen))return;
+    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
     if(!busy)await talk.poll();
-    if(!active||!space||!['board','projects','chat'].includes(screen))return;
+    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
     if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
     if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)){
-      load(reply);render();if(focusId&&get('.drawer'))detail(focusId);
+      load(reply);render();if(focusId&&get('.drawer'))detail(focusId,Number(get('#round')?.value??-1));
     }
     if(force)notify('已更新任务和工作区状态');
   }
@@ -478,7 +549,8 @@ function createBoard(root,rpc,close){
       const parent=tab.closest('.activity');
       if(tab.getAttribute('aria-pressed')==='true')return;
       parent.dataset.selected=tab.dataset.panel;
-      parent.innerHTML=taskPanels(features[focusId].tasks[parent.dataset.key],parent.dataset.selected);
+      const live=features[focusId], viewed=live.archives?.[get('#round')?.value]||live;
+      parent.innerHTML=taskPanels(viewed.tasks[parent.dataset.key],parent.dataset.selected);
       parent.querySelector('[aria-pressed=true]').focus({preventScroll:true});
       return;
     }
@@ -497,17 +569,20 @@ function createBoard(root,rpc,close){
         case 'expand':{const r=get(`[data-p="${id}"] .roots`);r.hidden=!r.hidden;return;}
         case 'save-space':return saveSpace();
         case 'enter':return enter(id);
-        case 'tasks':case 'projects':return switchPanel(act==='tasks'?'board':'projects');
+        case 'tasks':case 'projects':case 'closed':return switchPanel(act==='tasks'?'board':act);
         case 'chat':case 'send':case 'example':case 'reset-chat':case 'adopt':case 'go-feature':
         case 'summarize':case 'review-proposal':case 'edit-proposal':case 'refine':case 'refine-settings':
         case 'apply-text':case 'apply-all':return talk.action(act,id);
-        case 'new':return form();
+        case 'new':if(screen==='closed')switchPanel('board');return form();
         case 'edit':return form(focusId);
         case 'add':return form(focusId,true);
         case 'add-line':return addLine();
         case 'delete-line':button.closest('.task-line').remove();return deps();
         case 'save-feature':return saveFeature();
         case 'detail':return detail(id);
+        case 'close-feature':return confirmLifecycle(true);
+        case 'reopen-feature':return confirmLifecycle(false);
+        case 'current-round':layer.replaceChildren();return detail(focusId);
         case 'dismiss':return dismiss();
         case 'back':return detail(focusId);
         case 'refresh':return Promise.all([update(true),fetchModels(true)]);
@@ -529,6 +604,7 @@ function createBoard(root,rpc,close){
   });
   root.addEventListener('change',({target:t})=>{
     if(t.closest('[data-picker]'))syncPickers();
+    if(t.id==='round'){const index=Number(t.value);layer.replaceChildren();detail(focusId,index);}
     if(t.id==='switch')execute(()=>enter(t.value));
     if(t.id==='filter'){filter=t.value;render();}
     if(t.classList.contains('target'))deps();

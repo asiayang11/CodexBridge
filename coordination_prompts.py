@@ -111,6 +111,10 @@ def _feature(card, targets=()):
     # Never serialize a raw board object. It includes thread identifiers, history and paths.
     result = {k: _clip(card.get(k, ""), n) for k, n in
               (("title", 140), ("description", 1400), ("criteria", 1200))}
+    if card.get("closed"):
+        return dict(title=result["title"], closed=True, tasks={})
+    if card.get("archives"):
+        result["reopened"] = True
     result["accepted"] = bool(card.get("accepted"))
     test = card.get("verification")
     if test and "token" not in test:

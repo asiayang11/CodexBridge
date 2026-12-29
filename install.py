@@ -38,7 +38,7 @@ def build(app, python, codex_bin):
     info = dict(CFBundleExecutable=executable.name, CFBundleIdentifier=BUNDLE,
                 CFBundleName="协作空间", CFBundleDisplayName="协作空间",
                 CFBundleDevelopmentRegion="zh-Hans", CFBundlePackageType="APPL",
-                CFBundleShortVersionString="0.5.0", CFBundleVersion="5",
+                CFBundleShortVersionString="0.6.0", CFBundleVersion="6",
                 LSUIElement=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in FILES:

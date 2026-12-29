@@ -89,6 +89,19 @@ class PromptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prompts.prompt("summary", self.space, "", fid="F1", targets=["@missing"])
 
+    def test_chat_exposes_lifecycle_without_archived_work(self):
+        previous = self.space["features"]["F1"]
+        self.space["features"] = {
+            "F1": dict(previous, closed=True, tasks={}, archives=[previous]),
+            "F2": dict(previous, closed=False, tasks={}, archives=[previous]),
+        }
+        cards = payload("chat", self.space, "分析 F2")["features"]
+        self.assertTrue(cards["F1"]["closed"])
+        self.assertTrue(cards["F2"]["reopened"])
+        self.assertEqual(cards["F2"]["tasks"], {})
+        self.assertNotIn("接口待确认", str(cards))
+        self.assertNotIn("private-thread", str(cards))
+
     def test_refinement_sends_only_current_draft_and_routes(self):
         self.draft.update(tasks=[dict(self.task, thread="private-thread")], rev="private-rev")
         data = payload("refine", self.space, "请优化", draft=self.draft, guidance="不改接口")

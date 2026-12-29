@@ -205,6 +205,112 @@ class DashboardTests(unittest.TestCase):
             self.update("plan", targets=["@elevator"], confirm=True)
         self.assertFalse(self.calls)
 
+    def test_close_releases_only_its_own_projects_and_reopen_requires_new_plan(self):
+        self.call("new", **self.draft)
+        self.call("new", title="保留", criteria="独立", tasks=self.tasks[:1])
+        self.update("plan", targets=["@bytesite","@elevator"], confirm=True)
+        self.all_at("planned")
+        before = self.current()
+        with self.assertRaises(ValueError):
+            self.update("closeFeature", confirm=False)
+        with self.assertRaisesRegex(ValueError, "刷新"):
+            self.call("closeFeature", fid="F1", rev="old", confirm=True)
+        self.assertEqual(self.current(), before)
+        # A missing Codex project must not strand the card or prevent detachment.
+        self.api._catalog = lambda: self.fail("closing should not contact the project catalog")
+        closed = self.update("closeFeature", confirm=True)
+        self.assertTrue(closed["closed"])
+        self.assertEqual(closed["tasks"], {})
+        self.assertEqual(closed["archives"][0]["tasks"], before["tasks"])
+        board = self.call("spaces")["spaces"][0]
+        self.assertEqual(board["count"], 1)
+        self.assertEqual(board["links"], self.links)
+        self.api._catalog = lambda: self.catalog
+        for op, fields in (("plan", dict(targets=["@bytesite"], confirm=True)),
+                           ("run", dict(targets=["@bytesite"], confirm=True)),
+                           ("add", self.tasks[0]), ("edit", self.draft),
+                           ("verify", dict(verdict="pass", evidence="old")),
+                           ("accept", dict(confirm=True)), ("closeFeature", dict(confirm=True))):
+            with self.subTest(op=op), self.assertRaisesRegex(ValueError, "关闭"):
+                self.update(op, **fields)
+        with self.assertRaisesRegex(ValueError, "F2"):
+            self.call("spaceEdit", name="保留", links=[], rev=board["rev"])
+        self.call("spaceEdit", name="保留", links=self.links[:1], rev=board["rev"])
+        reopened = self.update("reopenFeature", confirm=True)
+        self.assertFalse(reopened["tasks"])
+        with self.assertRaises(ValueError):
+            self.update("add", **self.tasks[1])
+        self.update("edit", **dict(self.draft, title="新范围", tasks=self.tasks[:1]))
+        edited = self.current()
+        self.assertEqual(edited["archives"][0]["title"], self.draft["title"])
+        task = edited["tasks"]["@bytesite"]
+        self.assertEqual((task["state"], task["plan"], task["thread"], task["history"]), ("todo","","",[]))
+        with self.assertRaises(ValueError):
+            self.call("run", fid="F1", rev=before["rev"], targets=["@bytesite"], confirm=True)
+        with self.assertRaises(ValueError):
+            self.update("run", targets=["@bytesite"], confirm=True)
+        self.assertEqual(len(self.calls), 2)
+        # The fake executor tries to bind the original thread even though it received no ID.
+        self.update("plan", targets=["@bytesite"], confirm=True)
+        self.all_at("blocked")
+        self.assertIn("占用", self.current()["tasks"]["@bytesite"]["risk"])
+        self.assertEqual(self.current()["archives"][0]["tasks"], before["tasks"])
+
+    def test_reopen_empty_space_and_reassign_same_alias_to_new_repository(self):
+        self.call("new", **dict(self.draft, tasks=self.tasks[:1]))
+        target = ["@bytesite"]
+        self.update("plan", targets=target, confirm=True)
+        self.all_at("planned")
+        self.update("closeFeature", confirm=True)
+        def replace(links):
+            rev = self.call("spaces")["spaces"][0]["rev"]
+            self.call("spaceEdit", name="设计协作", links=links, rev=rev)
+        replace([])
+        self.update("reopenFeature", confirm=True)
+        self.assertEqual(self.current()["tasks"], {})
+        with self.assertRaises(ValueError):
+            self.update("add", **self.tasks[0])
+        self.catalog[0]["roots"] = self.links[1]["roots"]
+        replace([dict(id="front", roots=self.catalog[0]["roots"])])
+        self.update("add", **self.tasks[0])
+        self.update("plan", targets=target, confirm=True)
+        self.all_at("planned")
+        self.assertEqual(self.calls[-1]["thread_id"], "")
+        self.assertEqual(self.calls[-1]["roots"], self.links[1]["roots"])
+        self.assertEqual(self.current()["archives"][0]["tasks"]["@bytesite"]["roots"], self.links[0]["roots"])
+
+    def test_busy_close_and_repeated_reopen(self):
+        self.call("new", **dict(self.draft, tasks=self.tasks[:1]))
+        self.gate.clear()
+        self.update("plan", targets=["@bytesite"], confirm=True)
+        self.until(lambda: len(self.calls)==1)
+        with self.assertRaisesRegex(ValueError, "派发"):
+            self.update("closeFeature", confirm=True)
+        self.gate.set()
+        self.all_at("planned")
+        self.update("run", targets=["@bytesite"], confirm=True)
+        self.all_at("review")
+        self.update("verify", verdict="pass", evidence="联测通过")
+        self.update("accept", confirm=True)
+        self.update("closeFeature", confirm=True)
+        opened = self.update("reopenFeature", confirm=True)
+        self.assertIsNone(opened["verification"])
+        self.assertFalse(opened["accepted"])
+        self.assertTrue(opened["archives"][0]["accepted"])
+        with self.assertRaises(ValueError):
+            self.update("accept", confirm=True)
+        self.update("edit", **dict(self.draft, tasks=self.tasks[1:]))
+        self.update("plan", targets=["@elevator"], confirm=True)
+        self.all_at("planned")
+        self.assertEqual(self.calls[-1]["thread_id"], "")
+        self.assertNotIn("local checks", self.calls[-1]["prompt"])
+        archived = self.update("closeFeature", confirm=True)["archives"]
+        self.assertEqual([list(r["tasks"]) for r in archived], [["@bytesite"],["@elevator"]])
+        self.assertTrue(all("archives" not in r for r in archived))
+        self.assertEqual(archived[0]["verification"]["evidence"], "联测通过")
+        self.assertTrue(archived[0]["reopenedAt"])
+        self.assertNotIn("reopenedAt", archived[1])
+
     def test_multiple_roots_and_empty_space(self):
         sid = self.call("spaceNew", name="另一个空间", links=[])["space"]
         self.assertFalse(self.call("list", space=sid)["projects"])

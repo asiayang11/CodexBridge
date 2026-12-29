@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from desktop_api import Dashboard
 import space_cli
@@ -61,6 +62,52 @@ class SpaceCliTests(unittest.TestCase):
         self.cli("verify", fid, "pass", "实际验证", *space)
         self.cli("accept", fid, *space, "--confirm")
         self.assertTrue(self.api.handle(dict(op="list", space=self.sid))["features"][fid]["accepted"])
+
+    def test_close_reopen_requires_new_assignment_and_plan(self):
+        space = ["--space", self.sid]
+        fid = self.cli("new", "发布", "--criteria", "回归", *space)["fid"]
+        self.cli("add", fid, "@web", "旧项目范围", *space)
+        self.cli("plan", fid, "@web", *space, "--send")
+        for op in ("close", "reopen"):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                self.cli(op, fid, *space)
+        closed = self.cli("close", fid, *space, "--confirm")["feature"]
+        self.assertTrue(closed["closed"])
+        self.assertFalse(closed["tasks"])
+        self.assertTrue(self.api.saved_feature(self.sid, fid)["archives"])
+        for op in ("plan", "run"):
+            with self.assertRaisesRegex(ValueError, "已关闭"):
+                self.cli(op, fid, "@web", *space)
+
+        opened = self.cli("reopen", fid, *space, "--confirm")["feature"]
+        self.assertFalse(opened.get("closed"))
+        self.assertFalse(opened["tasks"])
+        self.cli("add", fid, "@web", "新项目范围", *space)
+        scoped = self.cli("show", fid, "@web", *space)["feature"]
+        self.assertNotIn("archives", scoped)
+        self.assertEqual(scoped["tasks"]["@web"]["state"], "todo")
+        self.assertIn("旧项目范围", str(self.cli("show", fid, *space)["feature"]["archives"]))
+        for flags in ([], ["--send"]):
+            with self.assertRaises(ValueError):
+                self.cli("run", fid, "@web", *space, *flags)
+        preview = self.cli("plan", fid, "@web", *space)["prompts"]["@web"]
+        self.assertIn("新项目范围", preview)
+        self.assertNotIn("旧项目范围", preview)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_close_between_completion_and_cli_readback(self):
+        space = ["--space", self.sid]
+        fid = self.cli("new", "发布", "--criteria", "回归", *space)["fid"]
+        self.cli("add", fid, "@web", "旧项目范围", *space)
+        shutdown = self.api.close
+
+        def finish_and_close(wait):
+            shutdown(wait=wait)
+            self.cli("close", fid, *space, "--confirm")
+
+        req = space_cli.parse(["plan", fid, "@web", *space, "--send"])
+        with patch.object(self.api, "close", finish_and_close), self.assertRaisesRegex(ValueError, "最新回执"):
+            space_cli.request(self.api, req)
 
     def test_confirm_access_is_local_and_never_an_implementation_plan(self):
         space = ["--space", self.sid]

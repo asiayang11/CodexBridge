@@ -19,6 +19,8 @@ EXAMPLES = """示例（先在桌面侧栏创建空间，项目目标请使用 li
   python3 space_cli.py revise F1 @web '补回归测试' --space '版本交付' --send
   python3 space_cli.py verify F1 pass '环境、用例与实际结果' --space '版本交付'
   python3 space_cli.py accept F1 --space '版本交付' --confirm
+  python3 space_cli.py close F1 --space '版本交付' --confirm
+  python3 space_cli.py reopen F1 --space '版本交付' --confirm
 """
 
 
@@ -33,6 +35,7 @@ def parse(argv):
         "plan": "只读规划", "run": "按方案执行", "revise": "单目标返工",
         "confirm-access": "人工确认单项访问成功，仅登记已有证据",
         "verify": "登记已有联测证据", "accept": "确认验收",
+        "close": "关闭需求，解除项目关联并保留历史", "reopen": "重新打开需求，需重新分配项目并只读规划",
     }.items():
         p = sub.add_parser(op, help=help_text, description=help_text, allow_abbrev=False)
         if op in ("spaces", "catalog"):
@@ -65,8 +68,8 @@ def parse(argv):
         elif op == "verify":
             p.add_argument("verdict", choices=("pass", "fail"))
             p.add_argument("evidence", help="已实测的环境、用例与结果")
-        elif op == "accept":
-            p.add_argument("--confirm", required=True, action="store_true", help="用户已明确验收")
+        elif op in ("accept", "close", "reopen"):
+            p.add_argument("--confirm", required=True, action="store_true", help="用户已明确确认本次操作")
     return vars(root.parse_args(argv))
 
 
@@ -84,7 +87,7 @@ def request(api, req):
         return dict(space=sid, fid=result["fid"])
 
     fid = req["fid"]
-    if op in ("show", "confirm-access"):
+    if op in ("show", "confirm-access", "close", "reopen"):
         feature = api.saved_feature(sid, fid)
     else:
         data = api.handle(dict(op="list", space=sid))
@@ -95,20 +98,27 @@ def request(api, req):
     if op == "show":
         if req["target"]:
             feature["tasks"] = {req["target"]: bridge.get_task(feature, req["target"])}
+            # An old alias may now point to a different repository.
+            feature.pop("archives", None)
         return dict(space=sid, fid=fid, feature=feature)
+    if op in ("close", "reopen"):
+        req["op"] = op + "Feature"
     if op in ("plan", "run", "revise"):
+        bridge.require(not feature.get("closed"), "需求已关闭，请先重新打开并分配项目")
         if not req.pop("send"):
             prompts = {}
             for target in req["targets"]:
-                bridge.get_task(feature, target)
+                task = bridge.get_task(feature, target)
+                bridge.require(op == "plan" or task["plan"], target + " 请先只读制定方案")
                 bridge.require(target not in prompts, "同一目标不能重复派发")
                 prompts[target] = bridge.prompt_for(fid, feature, target, op, req["note"], data["name"])
             return dict(space=sid, fid=fid, sent=False, prompts=prompts)
         req["confirm"] = True
-        api.handle(req)
+        dispatched = api.handle(req)["features"][fid]["tasks"]
         api.close(wait=True)
-        result = api.handle(dict(op="list", space=sid))
-        tasks = result["features"][fid]["tasks"]
+        tasks = api.saved_feature(sid, fid)["tasks"]
+        bridge.require(all(t in tasks and not tasks[t]["job"] and tasks[t].get("last_job") == dispatched[t]["job"]
+                           for t in req["targets"]), "需求已关闭或任务已变化，请查看最新回执")
         return dict(space=sid, fid=fid, sent=True, tasks={t: tasks[t] for t in req["targets"]})
     return dict(space=sid, fid=fid, feature=api.handle(req)["features"][fid])
 

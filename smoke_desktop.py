@@ -43,7 +43,14 @@ def conversation(**args):
     snapshot = json.loads(args["prompt"].splitlines()[-1])
     data = dict(action="chat", reply="两项规划已返回，请检查契约和空值场景。", note="", fid="", targets=[],
                 title="", description="", criteria="", tasks=[])
-    if snapshot["mode"] == "refine":
+    if snapshot["mode"] == "refine" and "重新打开" in snapshot["text"]:
+        assert not args["thread_id"] and not snapshot["draft"]["tasks"]
+        assert {r["target"] for r in snapshot["routes"]} == {"@web-console","@storage"}
+        data.update(action="draft", reply="按当前项目重新分析，建议先核对存储查询。",
+                    title=snapshot["draft"]["title"], description="核对筛选查询。",
+                    criteria="查询结果与筛选条件一致",
+                    tasks=[dict(target="@storage", scope="核对查询", after=[])])
+    elif snapshot["mode"] == "refine":
         data.update(action="draft", reply="已补充验收场景和项目职责。", title="优化筛选状态",
                     description="空列表保留原有筛选，并提供重试入口。", criteria="加载失败可重试",
                     tasks=[dict(target="@web-console", scope="实现重试入口", after=[])])
@@ -299,6 +306,49 @@ def exercise(app):
         click('edit')
         wait(lambda:js(locate('[data-act=apply-all]')+'!=null'))
         click('dismiss')
+        for fid in ["F1","F2"]:
+            click(f'[data-act=detail][data-id="{fid}"]')
+            click('close-feature')
+            click('back')
+            assert not app.api.saved_feature(check, fid).get("closed")
+            click('close-feature')
+            shot('close')
+            click('confirm')
+            assert not js(locate(f'[data-act=detail][data-id="{fid}"]')+'!=null')
+            assert app.api.saved_feature(check, fid)["tasks"]=={}
+        assert js(locate('#closed-count')+'.textContent=="2"')
+        click('config')
+        click('[data-act=unselect][data-id="1"]')
+        click('[data-project="2"]')
+        click('save-space')
+        click('closed')
+        shot('closed-list')
+        click('[data-act=detail][data-id="F1"]')
+        click('[data-panel=history]')
+        assert js('globalThis.__test.querySelectorAll(".event").length')==4
+        assert not js(locate('[data-act=run],[data-act=plan],[data-act=verify],[data-act=edit]')+'!=null')
+        shot('closed')
+        click('reopen-feature')
+        click('confirm')
+        wait(lambda:js(locate('[data-act=apply-all]')+'!=null'))
+        assert not js(locate('.task-line')+'!=null')
+        assert not app.api.saved_feature(check,"F1")["accepted"]
+        shot('reassignment')
+        click('apply-all')
+        click('save-feature')
+        current=app.api.saved_feature(check,"F1")
+        assert list(current["tasks"])==["@storage"] and current["tasks"]["@storage"]["state"]=="todo"
+        assert current["archives"][0]["accepted"] and not current["verification"]
+        assert not js(locate('[data-act=run],[data-act=accept]')+'!=null')
+        choose('#round','0')
+        assert js(locate('.drawer')+'.innerText.includes("@service")')
+        click('current-round')
+        click('[data-act=plan][data-id=""]')
+        click('confirm')
+        wait(lambda:js(locate('[data-act=run]')+'!=null'))
+        assert app.api.saved_feature(check,"F1")["tasks"]["@storage"]["state"]=="planned"
+        shot("replanned")
+        click('dismiss')
         click('home')
         click('new-space')
         click('#space-name','独立验证空间')
@@ -318,7 +368,7 @@ def exercise(app):
         click('exit')
         wait(lambda:js('!document.querySelector("#codexbridge-view")?.getClientRects().length'))
         assert js('!document.querySelector("#codexbridge-view")?.getClientRects().length && !document.querySelector("[data-cb-inert]")')
-        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / restore",flush=True)
+        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / close / reassign / replan / restore",flush=True)
     except Exception:
         print('diagnostics',js("""[!!document.querySelector('#codexbridge-view'),__test.querySelector('h1')?.innerText,
             __test.querySelector('.top')?.innerText,__test.querySelector('#notice')?.innerText,

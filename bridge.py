@@ -66,7 +66,12 @@ def all_features(base, data, *, spaces=False):
     yield from legacy.items()
     for board in boards.values():
         for fid, item in board["features"].items():
-            yield board["name"] + " · " + fid, item
+            name = board["name"] + " · " + fid
+            yield name, item
+            # Closed rounds have no live jobs. Their thread IDs stay reserved so
+            # a later task cannot take over a previous project's conversation.
+            for archive in item.get("archives", []):
+                yield name + "（历史）", archive
 
 
 def timestamp():
@@ -87,7 +92,27 @@ def get_task(f, target):
     return f["tasks"][target]
 
 
+def set_closed(f, closed):
+    """Detach live bindings, retaining a read-only snapshot per closed round."""
+    require(bool(f.get("closed")) != closed, "需求已关闭" if closed else "需求未关闭")
+    require(not any(t["state"] in BUSY or t.get("job") for t in f["tasks"].values()),
+            "任务正在派发，请等待本轮结束后再关闭")
+    require("token" not in (f["verification"] or {}), "联测进行中，请等待结果")
+    if closed:
+        # Copy the top level only. Replacing tasks below transfers ownership of
+        # the old task objects to this snapshot without nesting older archives.
+        archive = {k: v for k, v in f.items() if k not in ("archives", "closed")}
+        archive["closedAt"] = timestamp()
+        f.setdefault("archives", []).append(archive)
+        f.pop("refiner", None)
+        f.update(tasks={}, accepted=False, verification=None)
+    else:
+        f["archives"][-1]["reopenedAt"] = timestamp()
+    f["closed"] = closed
+
+
 def add(f, target, scope, after, *, route=projects.route):
+    require(not f.get("closed"), "需求已关闭，请先重新打开")
     key, roots = route(target)
     deps = list(dict.fromkeys(route(d)[0] for d in after))
     tasks = f["tasks"]
@@ -138,6 +163,7 @@ tests 写计划命令或实际命令与结果，risk 写风险或具体阻塞，
 
 def prepare(data, args, *, route=projects.route, occupied=None, space_name="协作空间"):
     f = feature(data, args.fid)
+    require(not f.get("closed"), "需求已关闭，请先重新打开")
     require(not f["accepted"], "需求已验收")
     tasks = f["tasks"]
     mode = args.cmd
@@ -291,6 +317,7 @@ def refresh(data, *, route=projects.route):
 
 
 def check_ready(f, *, route=projects.route):
+    require(not f.get("closed"), "需求已关闭，请先重新打开")
     require(not f["accepted"], "需求已验收")
     require(f["tasks"] and all(t["state"] == "review" for t in f["tasks"].values()),
             "需所有项目自测通过后再进行联测或验收")

@@ -54,12 +54,25 @@ def _finish(dialog):
     dialog.update(token="", pid=0, phase="")
 
 
-def _view(space, session):
+def _view(sid, space, session):
     require(session == "main" or session in space.get("dialogs", {}), "找不到该会话")
     d = space.get("dialogs", {}).get(session, {})
     working = _running(d)
     waiting = sum(_running(batch) for batch in d.get("batches", {}).values())
     messages = d.get("messages", [])[-80:]
+    # Only the newest non-batch suggestion has controls. Keep its text but retire
+    # the controls if the user closed, reopened or otherwise changed that card.
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m.get("batch"):
+            continue
+        proposal = m.get("proposal", {})
+        fid = proposal.get("fid")
+        if fid and not m.get("used"):
+            card = space["features"].get(fid)
+            if not card or card.get("closed") or proposal.get("rev") != api._revision(sid, fid, card):
+                messages[i] = dict(m, proposal={}, text=m["text"] + "\n需求已变化，原建议已失效。")
+        break
     if (d.get("token") and not working) or len(d.get("batches", {})) > waiting:
         messages = messages + [dict(role="system", text="上轮中断，请先核对卡片，未自动重发。")]
     return dict(session=session, busy=bool(working or waiting), working=working, waiting=waiting,
@@ -107,6 +120,7 @@ def _suggestion(space, sid, output):
         api._draft(proposed, resolve)
     else:
         f = bridge.feature(space["features"], proposed["fid"])
+        require(not f.get("closed"), "该需求已关闭，重新打开并分配项目后再分析")
         require(not f["accepted"], "不能向已验收需求派发任务")
         allowed = {"plan": {"todo", "planned", "stale", "blocked", "review"},
                    "run": {"planned"}, "revise": {"review", "blocked"}}
@@ -133,17 +147,17 @@ class Coordinator:
         if op == "conversation":
             require(req.keys() == {"space","session"}, "会话查询参数错误")
             space = api._space(bridge.read_state(self.board.base, spaces=True), sid)
-            return _view(space, api._text(req, "session"))
+            return _view(sid, space, api._text(req, "session"))
         if op == "resetDialog":
             require(req.keys() == {"space", "session"} and req["session"] == "main", "只能重置协调会话")
             with self.transaction() as boards:
                 space = api._space(boards, sid)
                 d = _dialog(space, "main")
-                require(not _view(space, "main")["busy"], "请等待本次操作结束")
+                require(not _view(sid, space, "main")["busy"], "请等待本次操作结束")
                 d["thread"] = ""
                 _finish(d)
                 _message(d, "system", "已开始新会话。之前的消息仅保留在记录中。")
-                return _view(space, "main")
+                return _view(sid, space, "main")
         if op == "adopt":
             require(req.keys() == {"space","message","confirm"} and req["confirm"] is True,
                     "请核对只读派发建议")
@@ -158,7 +172,7 @@ class Coordinator:
         text = _input(req, "text", 12000, mode == "summary")
         fid = api._text(req, "fid") if mode == "summary" else ""
         session = "main"
-        draft, guidance = None, ""
+        draft, guidance, summary_rev = None, "", ""
         with self.board._writes:
             require(not self.board._closed, "看板已关闭")
             with self.transaction() as boards:
@@ -167,13 +181,17 @@ class Coordinator:
                     if "session" in req:
                         session = api._text(req, "session")
                         require(session != "main" and session in space.get("dialogs", {}), "优化会话不属于该空间")
+                        require(not api._archived_refiner(space, session), "旧优化会话已归档，请重新分析")
                     else:
                         session = "draft-" + _key()
                     draft = _form(req.get("draft"))
                     guidance = _input(req, "guidance", 4000, True)
                     space["guidance"] = guidance
                 if mode == "summary":
-                    bridge.feature(space["features"], fid)
+                    card = bridge.feature(space["features"], fid)
+                    require(not card.get("closed"), "该需求已关闭，不能汇总")
+                    require(card["tasks"], "请先分配项目并重新分析")
+                    summary_rev = api._revision(sid, fid, card)
                     text = f"汇总 {fid} 的现有回执、风险和下一步。"
                 d = _dialog(space, session)
                 token = _begin(d, {"refine":"优化需求中", "summary":"汇总回执中", "chat":"分析中"}[mode])
@@ -181,9 +199,9 @@ class Coordinator:
                     d.setdefault("original", draft["description"] or draft["title"] or text)
                     d["guidance"] = guidance
                 _message(d, "user", text, auto=auto)
-                view = _view(space, session)
+                view = _view(sid, space, session)
             self.pool.submit(self._turn, sid, session, token, mode, text,
-                             draft=draft, guidance=guidance, fid=fid, auto=auto)
+                             draft=draft, guidance=guidance, fid=fid, auto=auto, summary_rev=summary_rev)
         return view
 
     def _bind(self, sid, session, token, tid):
@@ -201,6 +219,7 @@ class Coordinator:
     def _current(boards, sid, session, token):
         d = boards[sid]["dialogs"][session]
         require(token and d.get("token") == token, "会话已更新")
+        require(session == "main" or not api._archived_refiner(boards[sid], session), "旧优化会话已归档，请重新分析")
         return d
 
     def _error(self, sid, session, token, exc):
@@ -211,13 +230,14 @@ class Coordinator:
                 _message(d, "system", "操作未完成 · " + msg, error=True)
                 _finish(d)
 
-    def _turn(self, sid, session, token, mode, text, *, draft=None, guidance="", fid="", targets=(), auto=False, expected=None):
+    def _turn(self, sid, session, token, mode, text, *, draft=None, guidance="", fid="", targets=(),
+              auto=False, expected=None, summary_rev=""):
         try:
             boards = bridge.read_state(self.board.base, spaces=True)
             space = boards[sid]
             d = self._current(boards, sid, session, token)
-            if expected:
-                self._check_batch(space, fid, expected)
+            if mode == "summary":
+                self._check_summary(space, sid, fid, expected, summary_rev)
             cwd = self.board.base / ".bridge" / "dialog-workdir" / sid / session
             cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
             prompt = prompts.prompt(mode, space, text, draft=draft, guidance=guidance, fid=fid, targets=targets)
@@ -233,8 +253,12 @@ class Coordinator:
             with self.transaction() as live:
                 d = self._current(live, sid, session, token)
                 require(api._space_rev(sid, space) == api._space_rev(sid, live[sid]), "空间项目已改变，请重新分析")
-                if expected:
-                    self._check_batch(live[sid], fid, expected)
+                if mode == "summary":
+                    self._check_summary(live[sid], sid, fid, expected, summary_rev)
+                if proposal.get("fid"):
+                    target = proposal["fid"]
+                    require(proposal["rev"] == api._revision(sid, target, live[sid]["features"][target]),
+                            "需求已变化，请重新分析")
                 item = _message(d, "assistant", output["reply"], proposal=proposal, batch=bool(expected),
                                 spaceRev=api._space_rev(sid, space), fid=fid,
                                 model=reported[-1] if reported else "", effort=sent[-1] if sent else "", stage=mode)
@@ -285,6 +309,7 @@ class Coordinator:
                 else:
                     fid, targets = p["fid"], p["targets"]
                     f = bridge.feature(data, fid)
+                    require(not f.get("closed"), "该需求已关闭，不能派发")
                     require(p["rev"] == api._revision(sid, fid, f), "需求已更新，请重新分析")
                     require(not f["accepted"] and not (f.get("verification") or {}).get("token"), "当前不能派发")
                     if token:
@@ -297,7 +322,7 @@ class Coordinator:
                 jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
                 item["used"] = fid
                 batch = self.reserve(space, args, token)
-                view = _view(space, "main")
+                view = _view(sid, space, "main")
             self.board.launch(args, jobs, batch)
         return dict(view, fid=fid)
 
@@ -322,11 +347,16 @@ class Coordinator:
         return batch
 
     @staticmethod
-    def _check_batch(space, fid, expected):
-        tasks = space["features"][fid]["tasks"]
-        require(all(not tasks[k]["job"] and tasks[k].get("last_job") == job
-                    and tasks[k]["state"] in {"review","planned","blocked"}
-                    for k,job in expected.items()), f"{fid} 回执已变化，已停用旧批次汇总，请查看最新卡片")
+    def _check_summary(space, sid, fid, expected, summary_rev):
+        card = bridge.feature(space["features"], fid)
+        tasks = card["tasks"]
+        if expected:
+            valid = all(k in tasks and not tasks[k]["job"] and tasks[k].get("last_job") == job
+                        and tasks[k]["state"] in {"review","planned","blocked"}
+                        for k, job in expected.items())
+        else:
+            valid = summary_rev == api._revision(sid, fid, card)
+        require(not card.get("closed") and valid, f"{fid} 回执已变化，已停用旧汇总，请查看最新卡片")
 
     def watch(self, sid, token, futures):
         # Callbacks never wait for slower workers or occupy a chat worker.
