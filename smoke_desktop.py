@@ -12,10 +12,17 @@ from desktop_api import Dashboard
 
 
 def fixtures(base):
+    files = {"web-console": ("search.js", "export const labels = result => result.items.map(item => item.name)"),
+             "service": ("search.py", "def search(): return {'items': None}"),
+             "docs": ("README.md", "# 发布说明")}
     result = []
     for i, name in enumerate(["web-console", "service", "storage", "integration-tests", "docs", "platform"]):
         root = base / name
         subprocess.run(["git", "init", "-q", str(root)], check=True)
+        if name in files:
+            filename, source = files[name]
+            (root / filename).write_text(source + "\n")
+            subprocess.run(["git", "-C", str(root), "add", "--", filename], check=True)
         subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=local@example.org",
                         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                         "commit", "-qm", "fixture", "--allow-empty"], check=True)
@@ -63,6 +70,37 @@ def conversation(**args):
                         tasks=[dict(target="@web-console", scope="核对导出交互", after=[]),
                                dict(target="@service", scope="核对筛选接口", after=[])])
     return json.dumps(data, ensure_ascii=False)
+
+
+def planner(stage, payload, *, cwd, model, effort):
+    web, api = "@web-console", "@service"
+    profiles = {web: ("展示搜索结果", "search.js:1"), api: ("提供搜索接口", "search.py:1"),
+                "@docs": ("维护发布说明", "README.md:1")}
+    target = payload.get("target")
+    if stage == "profile":
+        role, path = profiles[target]
+        return dict(role=role, interfaces=["GET /search"] if target != "@docs" else [], evidence=[path])
+    if stage == "select":
+        return dict(candidates=[dict(target=k, reason=profiles[k][0]) for k in (api, web)], questions=[])
+    if stage == "investigate":
+        scope, path = profiles[target]
+        return dict(role="modify", scope=scope, evidence=[path], interfaces=["GET /search"],
+                    plan="空结果采用统一的响应格式。" if target == api else "空列表展示无匹配结果。",
+                    related=[web if target == api else api], tests=["无匹配结果"], questions=[])
+    if stage == "merge":
+        fixed = "空数组" in payload["requirement"]["note"]
+        contract = dict(name="GET /search", provider=api, consumers=[web],
+                        fields=[dict(name="items", type="Item[]" if fixed else "Item[] | null", meaning="匹配项")],
+                        behavior="无结果时返回空数组" if fixed else "无结果时仍返回 null",
+                        compatibility="保留旧字段名", example='{"items":[]}' if fixed else '{"items":null}',
+                        acceptance="搜索无匹配项时，页面正确显示空状态。")
+        return dict(tasks=[dict(target=api, scope=profiles[api][0], after=[]),
+                           dict(target=web, scope=profiles[web][0], after=[api])],
+                    contracts=[contract], questions=[])
+    assert stage == "check"
+    reject = target == web and "null" in payload["contracts"][0]["fields"][0]["type"]
+    return dict(agreed=not reject, reason="页面会调用 items.map，无法处理 null。" if reject else "可兼容该契约。",
+                evidence=[profiles[target][1]], questions=["空列表能否统一返回空数组？"] if reject else [])
 
 
 def wait(fn):
@@ -355,6 +393,47 @@ def exercise(app):
         click('save-space')
         wait(lambda:js(locate('.lanes')+'!=null'))
         assert not js(locate('.card')+'!=null')
+        click('config')
+        click('[data-project="0"]')
+        click('[data-project="1"]')
+        click('[data-root="1"][data-n="1"]')
+        click('[data-project="4"]')
+        click('save-space')
+        wait(lambda:js(locate('.lanes')+'!=null'))
+        # No manual task selection. A consumer can block the contract until the user clarifies it.
+        sid2 = js(locate('#switch')+'.value')
+        click('new')
+        click('#description','搜索无匹配结果时显示空状态')
+        assert not js(locate('.task-line')+'!=null')
+        shot('autoplan')
+        click('autoplan')
+        wait(lambda:js(locate('.drawer [data-planning=blocked] .plan-questions')+'?.textContent.includes("空数组")'))
+        assert not js(locate('[data-act=run]')+'!=null')
+        assert not app.api.saved_feature(sid2, "F1")["tasks"]
+        shot('conflict')
+        click('replan')
+        click('#plan-guidance','无匹配时返回空数组')
+        click('autoplan')
+        contract = '.drawer [data-planning=ready] .plan-contract'
+        wait(lambda:js(locate(contract)+'?.textContent.includes("GET /search")'))
+        assert '"items":[]' in js(locate(contract)+'.textContent')
+        for alias in ('@web-console','@service'):
+            assert js(locate(f'.plan-finding[data-target="{alias}"]')+'!=null')
+            assert js(locate(f'.plan-check[data-target="{alias}"]')+'!=null')
+        assert not js(locate('.plan-finding[data-target="@docs"]')+'!=null')
+        shot('contract')
+        click('[data-act=run][data-id=""]')
+        assert js(locate('[data-act=confirm]')+'.innerText.includes("确认修改代码")')
+        assert js('Array.from(__test.querySelectorAll(".job strong"), e => e.textContent)') == ["@service"]
+        click('back')
+        current=app.api.saved_feature(sid2,"F1")
+        assert current["planning"]["status"]=="ready"
+        assert set(current["tasks"])=={"@web-console","@service"}
+        assert all(t["state"]=="planned" for t in current["tasks"].values())
+        click('dismiss')
+        click('projects')
+        wait(lambda:js('globalThis.__test.querySelectorAll(".project-capability").length===3'))
+        shot('capabilities')
         click('home')
         wait(lambda:js('globalThis.__test.querySelectorAll(".tile").length===2'))
         shot('spaces')
@@ -368,7 +447,7 @@ def exercise(app):
         click('exit')
         wait(lambda:js('!document.querySelector("#codexbridge-view")?.getClientRects().length'))
         assert js('!document.querySelector("#codexbridge-view")?.getClientRects().length && !document.querySelector("[data-cb-inert]")')
-        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / close / reassign / replan / restore",flush=True)
+        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / close / reassign / replan / autoplan / resolve contract / confirm only / restore",flush=True)
     except Exception:
         print('diagnostics',js("""[!!document.querySelector('#codexbridge-view'),__test.querySelector('h1')?.innerText,
             __test.querySelector('.top')?.innerText,__test.querySelector('#notice')?.innerText,
@@ -381,7 +460,7 @@ def run():
     with tempfile.TemporaryDirectory(prefix="bridge-test-") as tmp:
         base = Path(tmp).resolve()
         catalog = fixtures(base)
-        api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation,
+        api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation, planner=planner,
                         models=lambda: dict(default="gpt-6.3-astra", defaultEffort="low", options=[
                             dict(id="gpt-6.3-astra", label="GPT-6.3-Astra", efforts=["low","medium","high"], defaultEffort="low"),
                             dict(id="gpt-6-luna", label="GPT-6-Luna", efforts=["low","medium"], defaultEffort="medium")]))

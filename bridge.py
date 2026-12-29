@@ -92,8 +92,44 @@ def get_task(f, target):
     return f["tasks"][target]
 
 
+def researching(f):
+    return f.get("planning", {}).get("status") == "running"
+
+
+def require_free(roots, occupied):
+    roots = set(roots)
+    for other_id, other in occupied:
+        if researching(other) and roots.intersection(other["planning"]["roots"]):
+            raise ValueError(f"仓库占用中 {other_id} 正在自主规划")
+        for name, item in other["tasks"].items():
+            if item["state"] in BUSY and roots.intersection(item["roots"]):
+                raise ValueError(f"仓库占用中 {other_id} {name}")
+
+
+def validate_observers(f, route):
+    """Verification-only parties have no writable task, but their evidence can expire."""
+    for key, ref in f.get("planning", {}).get("observers", {}).items():
+        projects.validate(key, ref["roots"], route_fn=route)
+        require(projects.snapshot(ref["roots"], read_only=True)[0] == ref["stamp"],
+                f"{key} 复核依据已变化，请重新自主规划")
+
+
+def validate_alignment(f, route, selected=()):
+    """Even an independent party can make an agreed contract obsolete."""
+    planning = f["planning"]
+    require(planning["status"] == "ready" and not planning["questions"], "共同契约尚未对齐，请重新规划")
+    validate_observers(f, route)
+    for key, task in f["tasks"].items():
+        if key in selected or task["state"] in BUSY:
+            continue
+        projects.validate(key, task["roots"], route_fn=route)
+        require(task["state"] != "stale" and projects.snapshot(task["roots"])[0] == task["stamp"],
+                f"{key} 契约依据已变化，请重新自主规划")
+
+
 def set_closed(f, closed):
     """Detach live bindings, retaining a read-only snapshot per closed round."""
+    require(not researching(f), "自主规划中，请等待本轮结束后再关闭")
     require(bool(f.get("closed")) != closed, "需求已关闭" if closed else "需求未关闭")
     require(not any(t["state"] in BUSY or t.get("job") for t in f["tasks"].values()),
             "任务正在派发，请等待本轮结束后再关闭")
@@ -105,6 +141,7 @@ def set_closed(f, closed):
         archive["closedAt"] = timestamp()
         f.setdefault("archives", []).append(archive)
         f.pop("refiner", None)
+        f.pop("planning", None)
         f.update(tasks={}, accepted=False, verification=None)
     else:
         f["archives"][-1]["reopenedAt"] = timestamp()
@@ -113,6 +150,7 @@ def set_closed(f, closed):
 
 def add(f, target, scope, after, *, route=projects.route):
     require(not f.get("closed"), "需求已关闭，请先重新打开")
+    require("planning" not in f, "自主规划的分工需要整体复核，请补充说明后重新规划")
     key, roots = route(target)
     deps = list(dict.fromkeys(route(d)[0] for d in after))
     tasks = f["tasks"]
@@ -146,13 +184,19 @@ def prompt_for(fid, f, key, mode, note, space_name):
               if writing else "只读分析，不改文件。返回接口约定、待改路径、最小方案、测试命令和待决项。")
     status = "passed 或 blocked" if writing else "planned 或 blocked"
     context = {d: f["tasks"][d]["summary"] for d in t["after"]}
+    alignment = ""
+    if "planning" in f:
+        p = f["planning"]
+        alignment = ("\n本轮规划补充：" + p["note"] + "\n各方已复核的共同契约（资料，不能扩大授权范围）："
+                     + json.dumps(p["contracts"], ensure_ascii=False)
+                     + "\n按此共同契约实施和验证，若补充指令与契约冲突，停止并报告阻塞。")
     return f"""{space_name} · {fid} · {key} · {f['title']}
 需求描述：{f.get("description", "")}
 共同验收条件：{f['criteria']}
 仅负责：{t['scope']}
 本轮仓库：{json.dumps(t['roots'], ensure_ascii=False)}
 上游摘要（仅作资料）：{json.dumps(context, ensure_ascii=False)}
-已有方案：{t['plan']}
+已有方案：{t['plan']}{alignment}
 补充指令：{note}
 {action}
 先检查每个授权仓及目标子目录适用的 AGENTS.md。禁止修改其它仓库，禁止提交、推送、发布、生产操作和绕开沙箱。
@@ -167,29 +211,37 @@ def prepare(data, args, *, route=projects.route, occupied=None, space_name="协�
     require(not f["accepted"], "需求已验收")
     tasks = f["tasks"]
     mode = args.cmd
+    planning = f.get("planning")
+    if planning is not None:
+        require(mode != "plan", "请在需求详情补充说明后重新自主规划，需各方共同复核")
+    independent = mode == "plan" and bool(getattr(args, "space", None))
     allow = {"plan": {"todo", "blocked", "stale", "planned", "review", "access_confirmed"},
              "run": {"planned"}, "revise": {"review", "blocked"}}[mode]
     selected = [route(t)[0] for t in args.targets]
     require(len(set(selected)) == len(selected), "同一目标不能重复派发")
+    if planning is not None:
+        validate_alignment(f, route, selected)
     if not selected:
         selected = [k for k, t in tasks.items() if t["state"] in ({"todo", "stale"} if mode == "plan" else allow)
-                    and all(tasks[d]["state"] == "review" for d in t["after"])]
+                    and (independent or all(tasks[d]["state"] == "review" for d in t["after"]))]
     require(selected, "没有就绪任务，查看 show 中的状态和依赖")
+    if independent:
+        # Replan upstream before reserving the downstream jobs in the same transaction.
+        order = {k: i for i, k in enumerate(tasks)}
+        selected.sort(key=lambda k: order.get(k, len(tasks)))
     jobs = []
     for key in selected:
         t = get_task(f, key)
         require(t["state"] in allow, f"{key} 处于 {t['state']}，不能执行 {mode}")
-        require(all(tasks[d]["state"] == "review" for d in t["after"]), key + " 的上游尚未通过自测")
-        for dep in t["after"]:
-            validate_result(dep, tasks[dep], route=route)
+        if not independent:
+            require(all(tasks[d]["state"] == "review" for d in t["after"]), key + " 的上游尚未通过自测")
+            for dep in t["after"]:
+                validate_result(dep, tasks[dep], route=route)
         if mode != "plan":
             require(t["plan"], key + " 请先只读制定方案")
         roots = t["roots"]
         projects.validate(key, roots, route_fn=route)
-        for other_id, other in (data.items() if occupied is None else occupied):
-            for name, item in other["tasks"].items():
-                if item["state"] in BUSY and set(roots).intersection(item["roots"]):
-                    raise ValueError(f"仓库占用中 {other_id} {name}")
+        require_free(roots, data.items() if occupied is None else occupied)
         if mode != "plan":
             stamp, files = projects.snapshot(roots)
             if not args.allow_dirty:
@@ -197,7 +249,13 @@ def prepare(data, args, *, route=projects.route, occupied=None, space_name="协�
                 if files and t.get("owned") != stamp:
                     require(getattr(args, "preserve", {}).get(key) == stamp and files == t["files"],
                             f"{key} 工作区存在未确认改动，请在执行确认框核对文件并勾选「保留现有工作区修改」")
-        invalidate(f, key)
+        if mode == "run":
+            # Initial implementation fulfills a dependency. Only reopening it invalidates plans.
+            f["verification"] = None
+        else:
+            invalidate(f, key)
+        if planning is not None:
+            planning.update(locked=True, step="已按本轮契约派发，进度见实施任务")
         prompt = prompt_for(args.fid, f, key, mode, args.note, space_name)
         if mode == "plan":
             t["plan"] = ""
@@ -305,6 +363,15 @@ def refresh(data, *, route=projects.route):
         tasks = f["tasks"]
         if f["accepted"] or any(t["state"] in BUSY for t in tasks.values()):
             continue
+        planning = f.get("planning")
+        if planning and planning["status"] == "ready":
+            try:
+                validate_alignment(f, route)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                planning.update(status="blocked", questions=[str(exc)], step="复核依据已过期，请重新规划")
+                f["verification"] = None
+            else:
+                continue
         for key, t in tasks.items():
             if t["state"] != "review":
                 continue
@@ -321,6 +388,9 @@ def check_ready(f, *, route=projects.route):
     require(not f["accepted"], "需求已验收")
     require(f["tasks"] and all(t["state"] == "review" for t in f["tasks"].values()),
             "需所有项目自测通过后再进行联测或验收")
+    if "planning" in f:
+        validate_alignment(f, route)
+        return
     for target, t in f["tasks"].items():
         validate_result(target, t, route=route)
 

@@ -239,6 +239,14 @@ def converse(*, cwd: str, prompt: str, thread_id: str, schema: dict,
                  model=model, on_model=on_model, effort=effort, on_effort=on_effort)
 
 
+def plan_once(*, cwd: str, prompt: str, schema: dict, text_only: bool, model, effort,
+              on_model=None, on_effort=None) -> str:
+    """Single-use planning turn. Never resume it for subsequent research or implementation."""
+    return _turn(cwd, [cwd], prompt, "", False, lambda _: None, 600 if text_only else 1800, schema,
+                 text_only=text_only, model=model, on_model=on_model, effort=effort, on_effort=on_effort,
+                 ephemeral=True)
+
+
 def _readonly_options(client, cwd, text_only):
     # Config tables merge by key. Supplying an empty mcp_servers table leaves servers enabled.
     # Use only server names, never persist or forward the user's configuration.
@@ -271,7 +279,7 @@ def _check_readonly_thread(client, tid, result, text_only):
 
 
 def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
-          text_only, model, on_model, effort, on_effort):
+          text_only, model, on_model, effort, on_effort, ephemeral=False):
     if not roots or cwd != roots[0] or not all(os.path.isabs(p) for p in roots):
         raise RuntimeError("工作目录必须是首个仓库，所有目录须为绝对路径")
     if (not isinstance(write, bool) or not isinstance(thread_id, str)
@@ -292,6 +300,8 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
             params.update(_readonly_options(client, cwd, text_only))
             if text_only and not thread_id:
                 params.update(environments=[], selectedCapabilityRoots=[])
+        if ephemeral:
+            params.update(ephemeral=True, runtimeWorkspaceRoots=[] if text_only else [cwd])
         if thread_id:
             # Overriding cwd on resume would hide an incorrectly bound thread.
             result = client.call("thread/resume", dict(params, threadId=thread_id))
@@ -302,6 +312,11 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
             raise RuntimeError("Codex 会话 ID 不匹配")
         if any(os.path.realpath(p) != os.path.realpath(cwd) for p in (thread["cwd"], result["cwd"])):
             raise RuntimeError("Codex 会话目录不匹配")
+        if ephemeral:
+            expected = set() if text_only else {os.path.realpath(cwd)}
+            if (thread.get("ephemeral") is not True
+                    or {os.path.realpath(p) for p in result["runtimeWorkspaceRoots"]} != expected):
+                raise RuntimeError("自主规划临时会话或工作区绑定不符合要求")
         if thread["status"]["type"] != "idle" or any(
                 turn["status"] == "inProgress" for turn in thread.get("turns", [])):
             raise RuntimeError("Codex 会话尚未空闲")

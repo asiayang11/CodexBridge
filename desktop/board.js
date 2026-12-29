@@ -32,13 +32,18 @@ const lanes=['待规划','进行中','待验收','已完成'];
 function stage(f){
   const tasks=Object.values(f.tasks);
   if(f.accepted)return 3;
+  if(f.planning?.status==='blocked')return 1;
   if(tasks.length && tasks.every(t=>t.state==='review'))return 2;
-  return tasks.some(t=>t.state!=='todo')?1:0;
+  return f.planning||tasks.some(t=>t.state!=='todo')?1:0;
+}
+function involved(f){
+  return [...new Set([...Object.keys(f.tasks),...(f.planning?.candidates||[]).map(c=>c.target),
+    ...(f.planning?.findings||[]).map(r=>r.target)])];
 }
 function createBoard(root,rpc,close){
   const get=s=>root.querySelector(s);
   const all=s=>Array.from(root.querySelectorAll(s));
-  let spaces=[],catalog=[],space=null,features={},projects=[],screen='home',focusId='',busy=false,poll=0;
+  let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],screen='home',focusId='',busy=false,poll=0;
   let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
   root.innerHTML='<div class="app"><header></header><main></main><div id="layer"></div><div id="notice" role="status"></div></div>';
   const main=get('main'),layer=get('#layer'),toast=get('#notice');
@@ -95,7 +100,7 @@ function createBoard(root,rpc,close){
     for(const el of all('[data-stage]'))el.textContent=modelName(el.dataset.stage);
   }
   function load(data){
-    features=data.features;projects=data.projects;settings=data.models;paintModels();
+    features=data.features;projects=data.projects;capabilities=data.capabilities||[];settings=data.models;paintModels();
   }
   function fetchModels(refresh=false){
     if(!catalogRequest||refresh)catalogRequest=rpc({op:'models'}).then(r=>{
@@ -251,11 +256,12 @@ function createBoard(root,rpc,close){
     const urgent=tasks.find(([,t])=>t.state==='blocked'||t.state==='stale');
     const manual=tasks.filter(([,t])=>t.state==='access_confirmed').length;
     const checked=manual&&tasks.every(([,t])=>['planned','access_confirmed'].includes(t.state));
-    const info=checked?(tasks.length-manual)+' 份回执 · '+manual+' 项人工确认':f.accepted?'已验收':f.verification?.passed?'联测通过':f.verification?'联测失败':urgent?states[urgent[1].state]:stage(f)===2?'待联测':tasks.some(([,t])=>t.state==='planned')?'待审方案':'';
+    const p=f.planning, blocked=p?.status==='blocked';
+    const info=blocked?'待处理':p?.status==='running'?'自主规划中':checked?(tasks.length-manual)+' 份回执 · '+manual+' 项人工确认':f.accepted?'已验收':f.verification?.passed?'联测通过':f.verification?'联测失败':urgent?states[urgent[1].state]:stage(f)===2?'待联测':tasks.some(([,t])=>t.state==='planned')?'待审方案':'';
     return `<button class="card" data-act="detail" data-id="${esc(fid)}">
-      <span class="row"><small>${esc(fid)}</small><i></i>${info?`<em class="${urgent||info==='联测失败'?'red':''}">${esc(info)}</em>`:''}</span>
-      <strong>${esc(f.title)}</strong><span class="abstract">${esc(urgent?.[1].risk||f.criteria)}</span>
-      <span class="pills">${tasks.length?tasks.map(([k,t])=>`<code title="${esc(k)} · ${states[t.state]}"><u class="${t.state}"></u>${esc(k)}</code>`).join(''):'待分配项目'}</span></button>`;
+      <span class="row"><small>${esc(fid)}</small><i></i>${info?`<em class="${blocked||urgent||info==='联测失败'?'red':''}">${esc(info)}</em>`:''}</span>
+      <strong>${esc(f.title)}</strong><span class="abstract">${esc(urgent?.[1].risk||p?.questions?.[0]||(!p?.locked&&p?.step)||f.criteria)}</span>
+      <span class="pills">${tasks.length?tasks.map(([k,t])=>`<code title="${esc(k)} · ${states[t.state]}"><u class="${t.state}"></u>${esc(k)}</code>`).join(''):p?(involved(f).map(k=>`<code>${esc(k)}</code>`).join('')||'自主规划'):'待分配项目'}</span></button>`;
   }
   function render(){
     const content=get('#content');if(!content)return;
@@ -280,18 +286,22 @@ function createBoard(root,rpc,close){
       return;
     }
     if(screen==='projects'){
+      const expanded=new Set(all('.project-capability details[open]').map(el=>el.dataset.target));
       content.innerHTML=`<div class="project-grid">${space.links.filter(l=>!filter||filter===l.id).map(l=>{
         const items=projects.filter(p=>p.id===l.id),name=items[0]?.label;
-        if(![name,...l.roots].join(' ').toLowerCase().includes(q))return '';
-        return `<article><h2>${icon('folder',18)}${esc(name)}</h2>${items.map(p=>`<div class="repo"><code>${esc(p.target)}</code><small>${esc(p.roots.join(' · '))}</small>${!p.available?'<em class="red">不是可用的 Git 根目录</em>':''}</div>`).join('')}</article>`;
+        const profiles=capabilities.filter(c=>items.some(p=>p.target===c.target));
+        if(![name,...l.roots,...items.map(p=>p.target),...profiles.flatMap(c=>[c.role,...c.interfaces])].join(' ').toLowerCase().includes(q))return '';
+        return `<article><h2>${icon('folder',18)}${esc(name)}</h2>${items.map(p=>`<div class="repo"><code>${esc(p.target)}</code><small>${esc(p.roots.join(' · '))}</small>${!p.available?'<em class="red">不是可用的 Git 根目录</em>':''}${projectCapability(profiles.find(c=>c.target===p.target))}</div>`).join('')}</article>`;
       }).join('')}</div>`;
+      for(const el of all('.project-capability details'))el.open=expanded.has(el.dataset.target);
+      content.scrollTop=sy;
       if(!get('.repo'))content.innerHTML=`<div class="empty">${space.links.length?'没有匹配的项目':'暂未关联项目'}<br>${btn('config','管理关联','edit','light',space.id)}</div>`;
       return;
     }
     const rows=Object.entries(features).reverse().filter(([id,f])=>{
       if(f.closed)return false;
-      const keys=Object.keys(f.tasks);
-      return [id,f.title,f.criteria,...keys].join(' ').toLowerCase().includes(q) &&
+      const keys=involved(f);
+      return [id,f.title,f.description,f.criteria,...keys].join(' ').toLowerCase().includes(q) &&
         (!filter||keys.some(k=>projects.some(p=>p.target===k&&p.id===filter)));
     });
     content.innerHTML=`<div class="lanes">${lanes.map((name,i)=>{
@@ -308,12 +318,18 @@ function createBoard(root,rpc,close){
   }
   function deps(){
     const rows=all('.task-line');
+    const auto=get('[data-act=autoplan]');
+    if(auto){
+      auto.disabled=!!rows.length;
+      get('#plan-help').textContent=rows.length?'已指定任务。移除全部任务后可改用自主规划。':'只需写需求描述。协调 Agent 将只读分析本空间的仓库，选择项目并核对接口。修改代码前另行确认。';
+      get('[data-act=save-feature]').className=rows.length?'primary':'light';
+    }
     const names=get('#add-only')?Object.keys(features[focusId].tasks):rows.map(row=>row.querySelector('select').value);
     for(const row of rows){
       const field=row.querySelector('.deps'),val=row.querySelector('select').value;
       const selected=Array.from(field.querySelectorAll('input:checked'),el=>el.value);
       const options=[...new Set(names)].filter(k=>k!==val);
-      field.innerHTML=options.length?'等待前置任务（可选）'+options.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${selected.includes(k)?'checked':''}>${esc(k)}</label>`).join(''):'';
+      field.innerHTML=options.length?'实施前等待（可选）'+options.map(k=>`<label><input type="checkbox" value="${esc(k)}" ${selected.includes(k)?'checked':''}>${esc(k)}</label>`).join(''):'';
     }
   }
   function addLine(){
@@ -339,22 +355,25 @@ function createBoard(root,rpc,close){
   }
   async function form(fid='',add=false,proposal=null){
     focusId=fid;const f=features[fid];const source=proposal||f;
+    const automatic=!f&&!add&&projects.length>0;
     const assigning=f?.archives?.length&&!Object.keys(f.tasks).length&&!add;
     modal(add?'追加项目任务':assigning?fid+' · 重新分析与分配':f?'编辑需求':'新建需求',`<div class="body">
+      ${automatic?`<div class="auto-intro"><div class="row"><strong>${icon('branch')}自主规划</strong><small data-stage="plan"></small></div><p id="plan-help"></p></div>`:''}
       ${assigning?'<p>已重新打开。请按当前项目确认分工，保存后再派发只读规划。</p>':''}
-      ${add?'<div id="add-only"></div>':`<label class="field">需求名称<input id="feature-name" placeholder="描述要交付的功能" maxlength="140" value="${esc(f?.title)}"></label>
+      ${add?'<div id="add-only"></div>':`<label class="field">需求名称<input id="feature-name" placeholder="${automatic?'自主规划时可留空':'描述要交付的功能'}" maxlength="140" value="${esc(f?.title)}"></label>
       <label class="field">需求描述<textarea id="description" rows="3" maxlength="12000" placeholder="先写下你想解决的问题、场景或限制，协调 Agent 可以帮你补充细节。"></textarea></label>
       <details class="original" ${source?.original?'':'hidden'}><summary>最初的描述</summary><p class="copy" id="raw-text">${esc(source?.original)}</p></details>
       ${refinePane()}
-      <label class="field">共同验收条件<textarea id="criteria" rows="3" placeholder="写下接口约定、关键场景和通过条件">${esc(f?.criteria)}</textarea></label>`}
+      <label class="field">共同验收条件<textarea id="criteria" rows="3" placeholder="${automatic?'自主规划时可留空，或补充':'写下'}接口约定、关键场景和通过条件">${esc(f?.criteria)}</textarea></label>`}
       <div class="row"><h3>分配项目任务</h3><i></i>${!add&&projects.length?btn('add-line','添加项目','plus','link'):''}</div>
       <div id="rows"></div>
-      ${!projects.length?'<p>可先保存需求，再到空间设置关联项目。</p>':'<p class="tip">未勾选前置任务的项目可以并行。保存后可在详情中发起规划。</p>'}</div>
-      ${footer('save-feature',add?'追加任务':'保存需求',f?'back':'dismiss')}`);
+      ${!projects.length?'<p>可先保存需求，再到空间设置关联项目。</p>':'<p class="tip">指定任务后，先保存需求，再从详情派发只读规划。前置任务只限制实施顺序。</p>'}</div>
+      ${automatic?`<div class="actions">${btn('dismiss','取消')}${btn('save-feature','保存需求','','light')}${btn('autoplan','开始自主规划','branch','primary')}</div>`:footer('save-feature',add?'追加任务':'保存需求',f?'back':'dismiss')}`);
     if(add)addLine();
     else {
       if(source)fillDraft(proposal||{...f,tasks:Object.entries(f.tasks).map(([target,t])=>({target,...t}))},true);
-      get('#feature-name').focus();
+      if(automatic&&!source)deps();
+      get(automatic&&!source?'#description':'#feature-name').focus();
       paintModels();await talk.setupForm(fid,source);
     }
   }
@@ -373,17 +392,47 @@ function createBoard(root,rpc,close){
     if(!name||!criteria)throw Error('请填写需求名称和共同验收条件');
     await mutate({op:focusId?'edit':'new',...formValues(),...talk.meta(focusId)});
   }
+  function replan(){
+    const f=features[focusId], p=f.planning;
+    modal(p?'重新自主规划':'开始自主规划',`<div class="body">
+      <h3>${esc(focusId+' · '+f.title)}</h3>
+      <p>按当前空间重新选择项目、并行调研并核对接口。本轮只读，修改代码前另行确认。</p>
+      <small>分析规划 · ${esc(modelName('plan'))}</small>
+      ${p?planningQuestions(p):''}
+      <label class="field">补充指令（可选）<textarea rows="4" maxlength="4000" id="plan-guidance" placeholder="说明分工、接口约定，或补充需要核对的项目">${esc(p?.note)}</textarea></label>
+      ${p?.locked?`<label class="check"><input type="checkbox" id="reset-tasks">本轮已有执行记录。确认归档旧任务，按当前工作区重新规划。已修改的文件会保留。</label>`:''}
+      </div>${footer('autoplan',p?'重新规划':'开始自主规划','back')}`);
+    const reset=get('#reset-tasks');
+    if(reset){
+      const trigger=get('[data-act=autoplan]');
+      trigger.disabled=true;
+      reset.addEventListener('change',()=>trigger.disabled=!reset.checked);
+    }
+    get('#plan-guidance').focus();
+  }
+  function autoplan(){
+    const payload={op:'autoplan',confirm:true};
+    if(focusId){
+      if(get('#reset-tasks')&&!get('#reset-tasks').checked)throw Error('请先确认归档本轮任务');
+      return mutate({...payload,note:get('#plan-guidance').value.trim(),reset:!!get('#reset-tasks')?.checked});
+    }
+    const {title,description,criteria,tasks}=formValues();
+    if(tasks.length)throw Error('请移除手动分工后再启动自主规划');
+    if(!description)throw Error('请先填写需求描述');
+    return mutate({...payload,title,description,criteria,...talk.meta('')});
+  }
   function eligibleTargets(f,mode){
+    if(f.planning&&(mode==='plan'||f.planning.status!=='ready'))return [];
     return Object.keys(f.tasks).filter(k=>{
       const t=f.tasks[k];
-      return (mode==='plan'?['todo','stale'].includes(t.state):t.state==='planned') && t.after.every(d=>f.tasks[d]?.state==='review');
+      return mode==='plan'?['todo','stale'].includes(t.state):t.state==='planned' && t.after.every(d=>f.tasks[d]?.state==='review');
     });
   }
   function roundBar(live,index){
     if(!live.archives?.length)return '';
-    const options=live.archives.map((r,i)=>`<option value="${i}" ${index===i?'selected':''}>第 ${i+1} 轮 · ${esc(r.closedAt.slice(0,16).replace('T',' '))} 关闭</option>`).reverse();
+    const options=live.archives.map((r,i)=>`<option value="${i}" ${index===i?'selected':''}>第 ${i+1} 轮 · ${esc(r.closedAt.slice(0,16).replace('T',' '))} ${r.replanned?'重新规划':'关闭'}</option>`).reverse();
     const label=index>=0?'历史记录只读。旧项目、方案和测试结果已与当前需求解除关联。':
-      Object.keys(live.tasks).length?'':'请选择当前空间的项目，重新做只读规划后才能执行。';
+      Object.keys(live.tasks).length||live.planning?'':'请按当前空间重新规划，核对方案后才能执行。';
     return `<div class="round-bar row"><label>${live.closed?'已关闭':'需求记录'}
       <select id="round" aria-label="查看需求历史">${live.closed?'':'<option value="-1">当前需求</option>'}${options.join('')}</select></label>
       ${label?`<p>${label}</p>`:''}</div>`;
@@ -393,7 +442,7 @@ function createBoard(root,rpc,close){
     const live=features[id];
     if(live.closed&&index<0)index=live.archives.length-1;
     const archive=live.archives?.[index], f=archive||live, items=Object.entries(f.tasks);
-    const locked=archive||f.accepted, busyJob=items.some(([,t])=>t.job||['planning','running'].includes(t.state))||f.verification?.token;
+    const locked=archive||f.accepted, busyJob=f.planning?.status==='running'||items.some(([,t])=>t.job||['planning','running'].includes(t.state))||f.verification?.token;
     const draft=items.every(([,t])=>t.state==='todo');
     const plan=eligibleTargets(f,'plan'),run=eligibleTargets(f,'run'),verify=stage(f)===2;
     const old=get('.drawer .body')?.scrollTop||0;
@@ -401,32 +450,36 @@ function createBoard(root,rpc,close){
     const expanded=new Set(all('.drawer [data-event][open]').map(el=>el.closest('.activity').dataset.key+':'+el.dataset.event));
     const filters=new Map(all('.drawer [data-history][aria-pressed=true]').map(el=>
       [el.closest('.activity').dataset.key,el.dataset.history]));
+    const openPlans=new Map(all('.drawer [data-plan-item]').map(el=>[el.dataset.planItem,el.open]));
     const original=get('.drawer .original')?.open;
     modal(id+' · 需求详情',`<div class="body">
      ${roundBar(live,index)}
      <h1>${esc(f.title)}</h1>
-     ${f.description?`<p class="copy">${esc(f.description)}</p>`:''}
+     ${f.description&&f.description!==f.title?`<p class="copy">${esc(f.description)}</p>`:''}
      ${f.original?`<details class="original" ${original?'open':''}><summary>最初的描述</summary><p class="copy">${esc(f.original)}</p></details>`:''}
      <h3>共同验收条件</h3><p class="copy">${esc(f.criteria)}</p>
-     <div class="row"><h3>${archive?'历史任务':'项目任务'} · ${items.length}</h3><i></i>${locked?'':draft?btn('edit',!items.length&&live.archives?'重新分配':'编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>
+     ${f.planning?planningView(f.planning,!locked&&!busyJob):''}
+     ${f.planning&&!items.length?'':`<div class="row"><h3>${archive?'历史任务':f.planning?'实施任务':'项目任务'} · ${items.length}</h3><i></i>${locked||f.planning?'':draft?btn('edit',!items.length&&live.archives?'重新分配':'编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>`}
      ${items.map(([k,t])=>{
        const waiting=t.after.filter(d=>f.tasks[d]?.state!=='review'),idle=!['planning','running'].includes(t.state);
        return `<section class="job"><div class="row"><code>${esc(k)}</code><i></i><em class="${['blocked','stale'].includes(t.state)?'red':''}">${states[t.state]}</em></div>
-       <p class="copy">${esc(t.scope)}</p>${waiting.length?`<p>等待 ${esc(waiting.join('、'))}</p>`:''}
+       <p class="copy">${esc(t.scope)}</p>${t.after.length?`<p>${waiting.length?'实施前等待 '+esc(waiting.join('、')):'前置任务已完成 · '+esc(t.after.join('、'))}</p>`:''}
        ${t.risk?`<p class="warning copy">${esc(t.risk)}</p>`:''}
        <div class="activity" data-key="${esc(k)}" data-selected="${esc(panels.get(k))}">${taskPanels(t,panels.get(k))}</div>
-       ${!locked&&idle&&!waiting.length?`<div class="job-actions">${btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
-        ${t.state==='planned'?btn('run','执行','','primary',k):''}
-        ${t.plan&&['review','blocked'].includes(t.state)?btn('revise','定向返工','','light',k):''}</div>`:''}</section>`;
-     }).join('')||(archive?'<p>本轮未分配项目。</p>':live.archives?'':'<p>还没有任务。编辑需求即可分配项目。</p>')}
+       ${!locked&&idle?`<div class="job-actions">
+        ${f.planning?'':btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
+        ${run.includes(k)?btn('run','执行','','primary',k):''}
+        ${!waiting.length&&t.plan&&['review','blocked'].includes(t.state)&&(!f.planning||f.planning.status==='ready')?btn('revise','定向返工','','light',k):''}</div>`:''}</section>`;
+     }).join('')||(f.planning?'':archive?'<p>本轮未分配项目。</p>':live.archives?'':'<p>还没有任务。编辑需求即可分配项目。</p>')}
      ${f.verification?`<h3>${f.verification.passed?'联测通过':'联测未通过'}</h3><p class="copy">${esc(f.verification.evidence)}</p>`:''}
      </div><div class="actions">
      ${!archive?btn('close-feature','关闭需求','archive','close-feature','',!!busyJob):''}
      ${f.accepted?'<em>已验收</em>':''}
      ${archive?(live.closed?btn('reopen-feature','重新打开','refresh','primary'):btn('current-round','返回当前需求','back','light')):
        `${items.length?btn('summarize','汇总回执','chat','light',id):''}
-        ${plan.length?btn('plan','规划就绪项 · '+plan.length,'','primary'):''}
-        ${run.length?btn('run','执行已审方案 · '+run.length,'','primary'):''}
+        ${!items.length&&!f.planning&&projects.length?btn('replan','开始自主规划','branch','primary'):''}
+        ${plan.length?btn('plan','只读规划 · '+plan.length,'','primary'):''}
+        ${run.length?btn('run','核对并执行 · '+run.length,'','primary'):''}
         ${verify?btn('verify','登记联测','','light'):''}
         ${verify&&f.verification?.passed?btn('accept','确认验收','check','primary'):''}`}
      </div>`,true);
@@ -436,6 +489,9 @@ function createBoard(root,rpc,close){
     }
     for(const el of all('.drawer [data-event]')){
       if(expanded.has(el.closest('.activity').dataset.key+':'+el.dataset.event))el.open=true;
+    }
+    for(const el of all('.drawer [data-plan-item]')){
+      if(openPlans.has(el.dataset.planItem))el.open=openPlans.get(el.dataset.planItem);
     }
     get('.drawer .body').scrollTop=old;
   }
@@ -480,6 +536,7 @@ function createBoard(root,rpc,close){
     if(['plan','run','revise'].includes(op))await fetchModels();
     const f=features[focusId],targets=proposal?.targets||(k?[k]:eligibleTargets(f,op));
     const writes=op==='run'||op==='revise';
+    if(f.planning&&(op==='plan'||f.planning.status!=='ready'))throw Error('请从需求详情重新自主规划并核对接口');
     const batch=selection(writes?'run':'plan');
     const labels={plan:'只读规划',run:'确认执行',revise:'定向返工',verify:'登记联测',accept:'验收需求'};
     const body=op==='accept'?`<p class="copy">${esc(f.criteria)}</p><h3>联测证据</h3><p class="copy">${esc(f.verification?.evidence)}</p><p>验收后该需求将归档为已完成，不能继续派发。</p>`:
@@ -489,6 +546,7 @@ function createBoard(root,rpc,close){
       <div class="turn-picker">${picker('turn',writes?'本次执行':'本次规划',batch.model)}
       <small>模型和推理强度仅本批生效。</small></div>
       ${modelError?`<p class="red">${esc(modelError)}</p>`:''}
+      ${writes&&f.planning?sharedContracts(f.planning,true):''}
       ${targets.map(t=>`<div class="job"><strong>${esc(t)}</strong><p>${esc(f.tasks[t].roots.join(' · '))}</p>
       <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div>${writes?existingChanges(t,f.tasks[t]):''}</div>`).join('')}
       <label class="field">${op==='revise'?'返工要求':'补充指令（可选）'}<textarea rows="3" id="note" placeholder="只会发给本次列出的项目">${esc(proposal?.note)}</textarea></label>
@@ -519,14 +577,16 @@ function createBoard(root,rpc,close){
     return mutate({op,targets,note,model:get("#turn-model").value,effort:get("#turn-effort").value,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
   }
   async function mutate(payload){
-    const ids=payload.op==='new'?{}:{fid:focusId,rev:features[focusId].rev};
+    const ids=focusId?{fid:focusId,rev:features[focusId].rev}:{};
+    epoch++;
     const data=await rpc({space:space.id,...ids,...payload});
     load(data);
     query='';filter='';get('#q').value='';get('#filter').value='';
-    render();
+    if(payload.op==='autoplan'&&screen!=='board')switchPanel('board');
+    else render();
     if(payload.summarize){dismiss();switchPanel('chat');await talk.poll();}
     else detail(data.fid);
-    notify(['plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
+    notify(['autoplan','plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
   }
   async function update(force=false){
     if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
@@ -535,7 +595,7 @@ function createBoard(root,rpc,close){
     if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
-    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)){
+    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||JSON.stringify(capabilities)!==JSON.stringify(reply.capabilities||[])){
       load(reply);render();if(focusId&&get('.drawer'))detail(focusId,Number(get('#round')?.value??-1));
     }
     if(force)notify('已更新任务和工作区状态');
@@ -579,6 +639,8 @@ function createBoard(root,rpc,close){
         case 'add-line':return addLine();
         case 'delete-line':button.closest('.task-line').remove();return deps();
         case 'save-feature':return saveFeature();
+        case 'autoplan':return autoplan();
+        case 'replan':return replan();
         case 'detail':return detail(id);
         case 'close-feature':return confirmLifecycle(true);
         case 'reopen-feature':return confirmLifecycle(false);

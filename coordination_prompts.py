@@ -116,6 +116,11 @@ def _feature(card, targets=()):
     if card.get("archives"):
         result["reopened"] = True
     result["accepted"] = bool(card.get("accepted"))
+    if card.get("planning") and not targets:
+        p = card["planning"]
+        result["planning"] = dict(status=p["status"], step=p["step"],
+                                  questions=[_clip(q, 200) for q in p["questions"][:6]],
+                                  contracts=[_clip(c["name"], 120) for c in p["contracts"][:10]])
     test = card.get("verification")
     if test and "token" not in test:
         result["verification"] = dict(passed=test["passed"], evidence=_clip(test["evidence"], 800))

@@ -305,7 +305,7 @@ class Coordinator:
                     fid = "F" + str(len(data)+1)
                     f["original"] = commands[-2]["text"]
                     data[fid] = f
-                    targets = [k for k,t in f["tasks"].items() if not t["after"]]
+                    targets = list(f["tasks"])
                 else:
                     fid, targets = p["fid"], p["targets"]
                     f = bridge.feature(data, fid)

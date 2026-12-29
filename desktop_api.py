@@ -141,12 +141,16 @@ def _save_space(data, req, op, catalog):
     reserved = {(r["target"], tuple(r["roots"])) for r in routes}
     features = old.get("features", {})
     for fid, feature in features.items():
-        for target, task in feature["tasks"].items():
+        require(not bridge.researching(feature), f"{fid} 自主规划中，请结束后再调整空间")
+        observers = feature.get("planning", {}).get("observers", {})
+        for target, task in {**observers, **feature["tasks"]}.items():
             require((target, tuple(task["roots"])) in reserved,
                     f"{fid} 仍在使用 {target}，请保留原目录或先关闭该需求")
     require(not any(key != sid and s["name"] == name and s["links"] == links for key, s in data.items()),
             "相同的协作空间已存在")
-    data[sid] = dict(old, name=name, links=links, routes=routes, features=features)
+    capabilities = [c for c in old.get("capabilities", [])
+                    if (c["target"], tuple(c["roots"])) in reserved]
+    data[sid] = dict(old, name=name, links=links, routes=routes, features=features, capabilities=capabilities)
     return dict(_spaces(data), space=sid)
 
 
@@ -192,7 +196,10 @@ def _view(sid, space):
     # Availability is a display hint. Actual dispatch rechecks catalog membership and Git roots.
     projects = [dict(r, available=all((Path(p) / ".git").exists() for p in r["roots"]))
                 for r in space["routes"]]
-    return dict(space=sid, name=space["name"], features=features, projects=projects, models=_settings(space))
+    capabilities = [{k: row[k] for k in ("target", "role", "interfaces", "evidence", "updated")}
+                    for row in space.get("capabilities", [])]
+    return dict(space=sid, name=space["name"], features=features, projects=projects, models=_settings(space),
+                capabilities=capabilities)
 
 
 def _task(row):
@@ -200,6 +207,14 @@ def _task(row):
     after = row.get("after", [])
     require(isinstance(after, list) and all(isinstance(t, str) for t in after), "依赖目标必须为列表")
     return _text(row, "target"), _text(row, "scope"), after
+
+
+def _check_refiner(space, fid, req):
+    ref = req.get("refiner")
+    if ref:
+        require(isinstance(ref, str) and ref != "main" and ref in space.get("dialogs", {})
+                and not any(other.get("refiner") == ref for key, other in space["features"].items() if key != fid)
+                and not _archived_refiner(space, ref), "请选择本需求的独立优化会话")
 
 
 def _draft(req, route):
@@ -223,7 +238,8 @@ def _draft(req, route):
 
 
 class Dashboard:
-    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None, models=transport.list_models):
+    def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None,
+                 models=transport.list_models, planner=None):
         self.base = Path(base)
         self._executor = executor
         self._catalog = catalog
@@ -233,6 +249,8 @@ class Dashboard:
         self._closed = False
         from coordinator import Coordinator
         self.coord = Coordinator(self, converse)
+        from planning import Planner
+        self.planner = Planner(self, planner)
 
     def launch(self, args, jobs, batch=None):
         futures = [self._pool.submit(bridge.run_one, self.base, args, job, self._executor) for job in jobs]
@@ -242,6 +260,7 @@ class Dashboard:
     def close(self, wait=True):
         with self._writes:
             self._closed = True
+        self.planner.pool.shutdown(wait=wait)
         self._pool.shutdown(wait=wait)
         self.coord.pool.shutdown(wait=wait)
 
@@ -256,6 +275,8 @@ class Dashboard:
         req = dict(request)
         op = _text(req, "op")
         req.pop("op")
+        if op == "autoplan":
+            return self.planner.start(req)
         if op == "models":
             require(not req, "模型列表参数无效")
             return self._models()
@@ -324,6 +345,9 @@ class Dashboard:
                         return dict(_view(sid, space), fid=fid)
                     require(not feature.get("closed"), "需求已关闭，请先重新打开")
                     require(not feature["accepted"], "需求已验收")
+                    require(not bridge.researching(feature), "自主规划中，请等待本轮结束")
+                    require("planning" not in feature or op not in ("add", "edit", "plan", "confirm-access"),
+                            "自主规划的分工需要整体复核，请补充说明后重新规划")
                     require("token" not in (feature["verification"] or {}), "联测进行中，请等待结果")
 
                 if op == "confirm-access":
@@ -342,12 +366,7 @@ class Dashboard:
 
                 if op in ("new", "edit"):
                     require(req.keys() <= {"title", "description", "original", "criteria", "tasks", "refiner"}, "需求参数错误")
-                    ref = req.get("refiner")
-                    if ref:
-                        require(isinstance(ref, str) and ref != "main" and ref in space.get("dialogs", {})
-                                and not any(other.get("refiner") == ref for key, other in data.items() if key != fid)
-                                and not _archived_refiner(space, ref),
-                                "请选择本需求的独立优化会话")
+                    _check_refiner(space, fid, req)
                     if op == "edit":
                         require(all(t["state"] == "todo" for t in feature["tasks"].values()),
                                 "只可编辑未派发的需求")
