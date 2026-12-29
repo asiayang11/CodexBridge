@@ -31,6 +31,13 @@ frameView.title=title;
 frameView.style.cssText='display:block;width:100%;height:100%;border:0';
 shell.appendChild(frameView);
 let surface;
+function handleEscape(e){
+  if(!active||!board||!e.isTrusted||e.key!=='Escape'||e.defaultPrevented||
+     e.isComposing||e.keyCode===229||e.repeat||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
+  e.preventDefault();
+  e.stopPropagation();
+  board.escape();
+}
 function mount(){
   const doc=frameView.contentDocument;
   if(!doc?.body)return false;
@@ -43,9 +50,11 @@ function mount(){
   sheet.replaceSync(css);
   root.adoptedStyleSheets=[sheet];
   board=createBoard(root,request,close);
-  root.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();board.escape();}
-  });
+  // Clicking non-focusable text returns focus to the iframe body, outside the shadow root.
+  doc.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&CSS.supports('selector(select:open)')&&root.activeElement?.matches('select:open'))return;
+    handleEscape(e);
+  },true);
   board.show();
   return true;
 }
@@ -126,6 +135,9 @@ function close() {
   if(previous?.isConnected)previous.focus({preventScroll:true});
 }
 const schedule=()=>{if(!frame)frame=requestAnimationFrame(sync)};
+window.addEventListener('keydown',e=>{
+  if(e.target===document.body||e.target===entry||e.target===host)handleEscape(e);
+},true);
 document.addEventListener('click',e=>{
   if(!active || e.target===host || entry?.contains(e.target))return;
   if(e.target.closest?.('aside,nav[data-app-navigation-rail],[data-app-shell-titlebar]')) close();

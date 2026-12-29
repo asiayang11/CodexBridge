@@ -144,8 +144,41 @@ def _save_space(data, req, op, catalog):
     return dict(_spaces(data), space=sid)
 
 
+_STAGES = ("default", "plan", "run", "chat", "refine")
+
+
 def _settings(space):
-    return {k: space.get("models", {}).get(k, "") for k in ("chat", "refine", "plan", "run")}
+    # Legacy spaces stored four optional model IDs and no reasoning settings.
+    saved = space.get("models", {})
+    return dict({k: saved.get(k, "") for k in _STAGES},
+                efforts={k: saved.get("efforts", {}).get(k, "") for k in _STAGES})
+
+
+def _selection(settings, stage):
+    # A model override starts with that model's own defaults. An inherited model
+    # can independently override just the effort.
+    model, efforts = settings[stage], settings["efforts"]
+    return (model or settings["default"],
+            efforts[stage] or ("" if model else efforts["default"]))
+
+
+def _validate_selection(catalog, model, effort):
+    option = next((r for r in catalog["options"] if r["id"] == (model or catalog.get("default"))), None)
+    require(not model or option, "模型不可用，请刷新模型列表")
+    require(not effort or (option and effort in option.get("efforts", [])),
+            "当前模型不支持所选推理强度，请重新选择")
+
+
+def _validate_settings(settings, provider):
+    require(isinstance(settings, dict) and settings.keys() == _settings({}).keys()
+            and isinstance(settings["efforts"], dict) and settings["efforts"].keys() == set(_STAGES)
+            and all(isinstance(src[k], str) for src in (settings, settings["efforts"]) for k in _STAGES),
+            "请按阶段选择模型和推理强度")
+    pairs = {_selection(settings, stage) for stage in _STAGES} - {("", "")}
+    if pairs:
+        catalog = provider()
+        for model, effort in pairs:
+            _validate_selection(catalog, model, effort)
 
 
 def _view(sid, space):
@@ -224,11 +257,7 @@ class Dashboard:
             require(req.keys() == {"space", "models", "previous"}, "模型设置参数无效")
             sid = _text(req, "space")
             settings = req["models"]
-            require(isinstance(settings, dict) and settings.keys() == _settings({}).keys()
-                    and all(isinstance(v, str) for v in settings.values()), "请按阶段选择模型")
-            if any(settings.values()):
-                available = {r["id"] for r in self._models()["options"]}
-                require(all(not v or v in available for v in settings.values()), "模型不可用，请刷新模型列表")
+            _validate_settings(settings, self._models)
             with self._writes, bridge.transaction(self.base, spaces=True) as boards:
                 require(not self._closed, "看板已关闭")
                 space = _space(boards, sid)
@@ -251,9 +280,11 @@ class Dashboard:
                        "revise", "verify", "accept", "confirm-access"), "不支持此看板操作")
         override = None
         if op in ("plan", "run", "revise") and "model" in req:
-            override = _text(req, "model", optional=True)
-            if override:
-                require(any(r["id"] == override for r in self._models()["options"]), "所选模型不可用，请刷新")
+            override = (_text(req, "model", optional=True), _text(req, "effort", optional=True))
+            if any(override):
+                _validate_selection(self._models(), *override)
+            req.pop("model")
+            req.pop("effort", None)
         catalog = {} if op == "confirm-access" else _catalog(self._catalog)
         jobs = []
         batch = None
@@ -317,9 +348,8 @@ class Dashboard:
                 elif op == "add":
                     bridge.add(feature, *_task(req), route=route)
                 elif op in ("plan", "run", "revise"):
-                    req.pop("model", None)
                     stage = "plan" if op == "plan" else "run"
-                    model = _settings(space)[stage] if override is None else override
+                    model, effort = override or _selection(_settings(space), stage)
                     preserve = req.pop("preserve", {}) if op in ("run", "revise") else {}
                     summarize = req.pop("summarize", False)
                     require(type(summarize) is bool, "汇总选项无效")
@@ -335,7 +365,7 @@ class Dashboard:
                     note = _text(req, "note", optional=op != "revise")
                     require(op != "revise" or len(targets) == 1, "返工须指定唯一目标")
                     args = SimpleNamespace(cmd=op, fid=fid, targets=targets, note=note,
-                                           allow_dirty=False, preserve=preserve, space=sid, model=model)
+                                           allow_dirty=False, preserve=preserve, space=sid, model=model, effort=effort)
                     occupied = list(bridge.all_features(self.base, boards, spaces=True))
                     jobs = bridge.prepare(data, args, route=route, occupied=occupied, space_name=space["name"])
                     if summarize:

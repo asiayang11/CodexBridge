@@ -10,7 +10,7 @@ import transport
 
 FAKE = r'''
 import json, os, sys, time
-mode, cwd, other, bound = sys.argv[1:]
+mode, cwd, other, bound, chosen, effort = sys.argv[1:]
 chat = mode.startswith('chat-')
 def get():
     return json.loads(input())
@@ -33,12 +33,18 @@ if req['method']=='model/list':
     emit(id=req['id'],result=dict(data=[dict(model='hidden',hidden=True)],nextCursor='next'))
     req=get()
     assert req['params']['cursor']=='next'
-    emit(id=req['id'],result=dict(data=[dict(model='chosen',displayName='Friendly')]))
-    selected='chosen'
+    def model(name, levels):
+        return dict(model=name, defaultReasoningEffort=levels[0], isDefault=name=='default',
+                    supportedReasoningEfforts=[dict(reasoningEffort=x) for x in levels])
+    emit(id=req['id'],result=dict(data=[model('chosen',['medium','ultra']), model('default',['low','high'])]))
     req=get()
-elif req['method']=='config/read' and 'cwd' not in req['params']:
-    emit(id=req['id'],result=dict(config=dict(model='default')))
-    selected='default'
+    assert req['method']=='config/read' and req['params']==dict(includeLayers=False)
+    emit(id=req['id'],result=dict(config=dict(model='default',model_reasoning_effort='high')))
+    if mode=='catalog':
+        assert not sys.stdin.read()
+        sys.exit()
+    selected=chosen or 'default'
+    effort=effort or ('medium' if selected=='chosen' else 'high')
     req=get()
 writing = mode in ('write', 'extra-root', 'open-tmp')
 if not writing:
@@ -82,7 +88,7 @@ if writing:
     sandbox.update(writableRoots=[cwd,other],excludeSlashTmp=mode != 'open-tmp',excludeTmpdirEnvVar=True)
     if mode == 'extra-root':
         sandbox['writableRoots'].append('/')
-emit(id=req['id'], result=dict(thread=thread, model=selected, cwd=cwd, approvalPolicy='never',sandbox=sandbox,
+emit(id=req['id'], result=dict(thread=thread, model=selected, reasoningEffort='stale', cwd=cwd, approvalPolicy='never',sandbox=sandbox,
                               runtimeWorkspaceRoots=[cwd] if mode=='chat-root' else []))
 req = get()
 if not writing:
@@ -101,6 +107,7 @@ assert req['method'] == 'turn/start'
 p = req['params']
 assert p['threadId'] == 'thread' and p['sandboxPolicy']==sandbox and p['approvalPolicy']=='never'
 assert p.get('model') == selected
+assert p.get('effort') == (effort or None)
 if selected:
     notify('model/rerouted',threadId='thread',turnId='other',toModel='ignore')
     notify('model/rerouted',threadId='thread',turnId='turn',toModel='fallback')
@@ -153,14 +160,17 @@ class TransportTests(unittest.TestCase):
                 with open(bound, "w") as f:
                     f.write(value)
 
-            cmd = (sys.executable, "-c", FAKE, mode, cwd, other, bound)
+            cmd = (sys.executable, "-c", FAKE, mode, cwd, other, bound,
+                   kwargs.get("model", ""), kwargs.get("effort", ""))
             with patch.object(transport, "_COMMAND", cmd):
                 if mode == "probe":
                     return transport.probe()
+                if mode == "catalog":
+                    return transport.list_models()
                 if mode.startswith("chat-"):
                     return transport.converse(cwd=cwd, prompt="检查范围", timeout=5, on_bound=on_bound,
                         thread_id="thread" if mode=="chat-resume" else "",
-                        schema={"type":"object","properties":{"reply":{"type":"string"}}})
+                        schema={"type":"object","properties":{"reply":{"type":"string"}}}, **kwargs)
                 resume = mode in ("resume", "wrong-id", "wrong-dir", "busy")
                 return transport.execute(cwd=cwd, roots=[cwd, other], prompt="检查范围",
                                          thread_id="thread" if resume else "",
@@ -175,6 +185,28 @@ class TransportTests(unittest.TestCase):
                 self.assertEqual(models, [choice or "default", "fallback"])
         with self.assertRaisesRegex(RuntimeError, "不可用"):
             self.run_case("new", model="hidden")
+
+    def test_reasoning_catalog_and_model_specific_defaults(self):
+        catalog = self.run_case("catalog")
+        self.assertEqual((catalog["default"], catalog["defaultEffort"]), ("default", "high"))
+        self.assertEqual([row["id"] for row in catalog["options"]], ["chosen", "default"])
+        self.assertEqual(catalog["options"][0]["efforts"], ["medium", "ultra"])
+        self.assertEqual(catalog["options"][1]["defaultEffort"], "low")
+
+    def test_effort_selection_and_resume(self):
+        for mode, model, effort, expected in (
+                ("write", "chosen", "ultra", "ultra"), ("chat-resume", "", "low", "low"),
+                ("resume", "chosen", "", "medium"), ("resume", "", "", "high")):
+            with self.subTest(mode=mode, model=model):
+                efforts = []
+                self.assertEqual(self.run_case(mode, model=model, effort=effort, on_effort=efforts.append), "last")
+                self.assertEqual(efforts, [expected])
+
+    def test_unsupported_effort_stops_before_turn(self):
+        efforts = []
+        with self.assertRaisesRegex(RuntimeError, "不支持所选推理强度"):
+            self.run_case("write", model="chosen", effort="high", on_effort=efforts.append)
+        self.assertEqual(efforts, [])
 
     def test_probe(self):
         self.assertEqual(self.run_case("probe"), "mock")

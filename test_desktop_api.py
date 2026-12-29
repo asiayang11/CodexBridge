@@ -43,6 +43,8 @@ class DashboardTests(unittest.TestCase):
         name = Path(kw["cwd"]).name
         kw["on_bound"](kw["thread_id"] or "tid-" + name)
         kw["on_model"](kw["model"] or "default")
+        if kw["effort"]:
+            kw["on_effort"](kw["effort"])
         self.calls.append(kw)
         if not self.gate.wait(10):
             raise RuntimeError("fixture timeout")
@@ -104,6 +106,48 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(receipt["plan"], dict(requested="", actual="default"))
         self.assertEqual(receipt["run"]["actual"], "other")
         self.assertEqual(receipt["revise"]["actual"], "deep")
+
+    def test_space_effort_and_phase_history(self):
+        self.api._models = lambda: dict(default="smart", options=[
+            dict(id="smart", efforts=["medium", "high"]), dict(id="fast", efforts=["low"])])
+        initial = self.call("list")["models"]
+        settings = dict(initial, default="smart", run="fast",
+                        efforts=dict(initial["efforts"], default="medium", plan="high", run="low"))
+        for bad in [dict(settings, run="smart"), dict(settings, efforts={}),
+                    dict(settings, efforts=dict(settings["efforts"], plan=5))]:
+            with self.assertRaises(ValueError):
+                self.call("setModels", previous=initial, models=bad)
+        self.call("setModels", previous=initial, models=settings)
+        self.call("new", **dict(self.draft, tasks=self.tasks[:1]))
+        batch = dict(targets=["@bytesite"], confirm=True)
+        self.update("plan", **batch, note="指令 · 分隔符")
+        self.all_at("planned")
+        with self.assertRaisesRegex(ValueError, "推理强度"):
+            self.update("run", **batch, model="fast", effort="high")
+        self.assertEqual(len(self.calls), 1)
+        self.update("run", **batch)
+        self.all_at("review")
+        self.update("revise", **batch, model="smart", effort="medium", note="返工")
+        self.all_at("review")
+        self.assertEqual([(c["model"], c["effort"], c["write"]) for c in self.calls],
+                         [("smart","high",False),("fast","low",True),("smart","medium",True)])
+        history = self.current()["tasks"]["@bytesite"]["history"]
+        self.assertEqual([r["phase"] for r in history], ["plan","run","revise"])
+        self.assertEqual(history[0]["note"], "指令 · 分隔符")
+        self.assertEqual(history[1]["tests"], "local checks")
+        self.assertEqual([r["model"]["effort"] for r in history], ["high","low","medium"])
+        self.assertEqual(self.call("list")["models"], settings)
+
+    def test_legacy_settings_and_inheritance(self):
+        from desktop_api import _settings, _selection
+        saved = _settings({"models": dict(plan="reader", run="worker")})
+        self.assertEqual(_selection(saved,"plan"), ("reader",""))
+        self.assertEqual(_selection(saved,"run"), ("worker",""))
+        self.assertEqual(_selection(saved,"chat"), ("",""))
+        saved.update(default="smart")
+        saved["efforts"]["default"] = "high"
+        self.assertEqual(_selection(saved,"chat"), ("smart","high"))
+        self.assertEqual(_selection(saved,"run"), ("worker",""))
 
     def test_draft_is_atomic_editable_and_versioned(self):
         info = self.call("list")

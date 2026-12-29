@@ -27,13 +27,17 @@ def fixtures(base):
 
 
 def worker(**args):
+    args["on_effort"](args["effort"] or "low")
     args["on_model"](args["model"] or "fast")
     args["on_bound"](args["thread_id"] or str(uuid.uuid4()))
     return json.dumps(dict(status="passed" if args["write"] else "planned",
-                           summary="模拟回执 · 核对接口和空值场景", tests="fixture", risk=""))
+                           summary=("补充了空集合分支和重试用例，保留原有筛选条件。" if args["write"] else
+                                    "核对了搜索接口，空结果返回空数组。\n1. 保留已选标签和关键词。\n2. 加载失败时显示重试入口。"),
+                           tests="npm test · 3 项通过" if args["write"] else "计划验证空数组、请求超时和清空筛选。", risk=""))
 
 
 def conversation(**args):
+    args["on_effort"](args["effort"] or "low")
     args["on_model"](args["model"] or "fast")
     args["on_bound"](args["thread_id"] or str(uuid.uuid4()))
     snapshot = json.loads(args["prompt"].splitlines()[-1])
@@ -65,6 +69,7 @@ def wait(fn):
 
 def exercise(app):
     app.source = app.source.replace("const root = surface.attachShadow", "const root = globalThis.__test = surface.attachShadow")
+    app.source = app.source.replace("board=createBoard", "globalThis.__panels=taskPanels;board=createBoard")
     wait(lambda: "ready" in app.tick())
     pipe = app.pipe
     for sid, cid in list(app.contexts.items()):
@@ -89,6 +94,11 @@ def exercise(app):
 
     def locate(query):
         return 'globalThis.__test.querySelector(' + json.dumps(query) + ')'
+
+    def choose(query, value):
+        js("(()=>{const e="+locate(query)+";e.value="+json.dumps(value)+";"
+           "e.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        assert js(locate(query)+'.value')==value,query
 
     def click(query, text=None):
         source = locate(query) if query.startswith(("#", ".", "[")) else locate('[data-act="'+query+'"]')
@@ -149,11 +159,17 @@ def exercise(app):
         click('save-space')
         click('models')
         wait(lambda:js(locate('#model-plan')+'!=null'))
-        js(locate('#model-plan')+'.value="fast"')
-        js(locate('#model-run')+'.value="deep"')
+        choose('#model-default','gpt-6.3-astra')
+        choose('#effort-default','medium')
+        assert js(locate('#effort-chat')+'.options[0].textContent.includes("中")')
+        choose('#effort-plan','high')
+        choose('#model-run','gpt-6-luna')
+        assert not js(locate('#effort-run')+'.querySelector("option[value=high]")!=null')
+        choose('#effort-run','low')
         shot('models')
         click('save-models')
-        wait(lambda:js(locate('[data-stage=run]')+'.textContent=="deep"'))
+        wait(lambda:js(locate('[data-stage=run]')+'.textContent=="gpt-6-luna · 低"'))
+        assert js(locate('[data-stage=plan]')+'.textContent=="gpt-6.3-astra · 高"')
         local = app.api.base / 'web-console' / 'local.txt'
         local.write_text('fixture')
         click('new')
@@ -165,12 +181,30 @@ def exercise(app):
         click('.task-line:last-child .scope','统一响应字段')
         click('save-feature')
         click('[data-act=plan][data-id=""]')
-        wait(lambda:js(locate('#turn-model')+'?.value=="fast"'))
+        wait(lambda:js(locate('#turn-model')+'?.value=="gpt-6.3-astra"'))
+        assert js(locate('#turn-effort')+'.value=="high"')
+        key('Escape','Escape',27)
+        wait(lambda:js(locate('.drawer')+'!=null'))
+        click('.drawer h1')
+        key('Escape','Escape',27)
+        wait(lambda:js(locate('.drawer')+'==null'))
+        click('detail')
+        click('[data-act=plan][data-id=""]')
         click('confirm')
         wait(lambda:js(locate('[data-act=run]')+'!=null'))
+        assert js(locate('.receipt')+'.textContent.includes("高")')
+        click('[data-panel=tests]')
+        assert js(locate('[data-view=tests]')+'.textContent.includes("测试计划")')
+        click('[data-panel=plan]')
         shot('details')
+        click('[data-act=plan][data-id="@web-console"]')
+        click('#note','补充分析清空筛选条件后的行为')
+        click('confirm')
+        wait(lambda:js(locate('[data-act=run][data-id="@web-console"]')+'!=null'))
         click('[data-act=run][data-id=""]')
-        wait(lambda:js(locate('#turn-model')+'?.value=="deep"'))
+        wait(lambda:js(locate('#turn-model')+'?.value=="gpt-6-luna"'))
+        assert js(locate('#turn-effort')+'.value=="low"')
+        choose('#turn-effort','medium')
         shot('execution')
         assert js(locate('[data-act=confirm]')+'.disabled')
         assert js(locate('.job details')+'.textContent.includes("local.txt")')
@@ -186,6 +220,33 @@ def exercise(app):
         click('#note','补充无结果测试')
         click('confirm')
         wait(lambda:js(locate('[data-act=verify]')+'!=null'))
+        click('[data-panel=tests]')
+        assert js(locate('[data-view=tests]')+'.textContent.includes("3 项通过")')
+        click('[data-panel=repo]')
+        assert js(locate('[data-view=repo]')+'.textContent.includes("local.txt")')
+        click('[data-panel=history]')
+        assert js('globalThis.__test.querySelectorAll(".event").length')==4
+        assert js(locate('.event')+'.dataset.phase=="revise"')
+        assert js(locate('.event')+'.textContent.includes("gpt-6-luna · 低")')
+        assert js(locate('.event[data-phase=run]')+'.textContent.includes("gpt-6-luna · 中")')
+        click('.event summary')
+        shot('history')
+        # Render legacy entries in the same isolated document without altering the saved board.
+        assert js("""(()=>{
+          const panel=__test.querySelector('.activity'), t='2026-12-20T12:00:00+08:00 ';
+          const history=['plan 先核对','planned · 旧方案 · 计划 · ','本次确认保留已有工作区修改 · 1 项',
+            'run ','blocked · 失败 ·  · 受阻','revise 补用例 · 请求模型 m','revise · 服务端模型 m',
+            'review · 已修复 · 历史命令 · ','plan 再检查','planned · 新方案 · 检查 · 多个 · 分隔符'].map(x=>t+x);
+          const task={history,state:'planned',plan:'新方案',summary:'<img onerror=oops>',tests:'新计划'};
+          if(!__panels(task,'tests').includes('不计入本轮')||__panels(task,'plan').includes('<img'))return false;
+          panel.innerHTML=__panels(task,'history');
+          return panel.querySelectorAll('.event').length===4&&panel.innerText.includes('分析规划')
+              &&panel.textContent.includes('保留 1 项')&&panel.textContent.includes('多个 · 分隔符');
+        })()""")
+        click('[data-history=blocked]')
+        assert js('globalThis.__test.querySelectorAll(".event:not([hidden])").length')==1
+        click('[data-history=write]')
+        assert js('globalThis.__test.querySelectorAll(".event:not([hidden])").length')==2
         click('verify')
         js(locate('#verdict')+'.value="pass"')
         click('#evidence','fixture passed')
@@ -271,7 +332,9 @@ def run():
         base = Path(tmp).resolve()
         catalog = fixtures(base)
         api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation,
-                        models=lambda: dict(options=[dict(id=x, label=x) for x in ("fast", "deep")], default="fast"))
+                        models=lambda: dict(default="gpt-6.3-astra", defaultEffort="low", options=[
+                            dict(id="gpt-6.3-astra", label="GPT-6.3-Astra", efforts=["low","medium","high"], defaultEffort="low"),
+                            dict(id="gpt-6-luna", label="GPT-6-Luna", efforts=["low","medium"], defaultEffort="medium")]))
         app = Launcher(base / 'Desktop', api)
         try:
             exercise(app)

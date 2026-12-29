@@ -205,13 +205,68 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}
 }
 .model-strip{display:flex;gap:8px 18px;flex-wrap:wrap;margin:-12px 0 15px;color:var(--muted);font-size:12px}
 .model-strip strong{color:var(--ink);margin-left:4px;overflow-wrap:anywhere}
-.model-field{grid-template-columns:minmax(120px,1fr) minmax(0,2fr);align-items:center}
-.model-field select{width:100%}
+.modal:has(.model-settings){width:min(670px,95%)}
+.model-settings{gap:12px}
+.picker{display:grid;grid-template-columns:105px minmax(0,1.58fr) minmax(0,1fr);align-items:center;gap:12px}
+.picker.headings{color:var(--muted);font-size:12px;margin:6px 0 -6px}
+.picker select{width:100%;text-overflow:ellipsis}
+.picker[data-picker=default]{border-bottom:1px solid var(--hair);padding-bottom:15px;margin-bottom:3px}
+.turn-picker .picker{grid-template-columns:78px minmax(0,1.5fr) minmax(0,1fr);gap:8px}
+.turn-picker small{display:block;margin-top:6px}
+@container(max-width:610px){
+  .picker,.turn-picker .picker{grid-template-columns:1fr;gap:6px}
+  .picker.headings{display:none}
+}
 .agent-link span{color:var(--muted);font-size:12px;max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace .heading .row{flex-wrap:wrap}
 @container(max-width:780px){
   .agent-link span{display:none}
   .model-strip{margin:0 0 10px}
   .workspace .heading{flex-wrap:wrap}
-  .model-field{grid-template-columns:1fr}
+}
+
+/* Latest outcome first. Keep full receipts selectable inside the drawer. */
+.drawer{width:min(595px,100%)}
+.activity{display:grid;gap:12px}
+.activity-nav{display:flex;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--hair)}
+.activity-nav button{border-bottom:2px solid transparent;color:var(--muted);border-radius:0;padding:5px 1px 8px}
+.activity-nav button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--accent)}
+.activity-content,.activity-part,.event-body{display:grid;gap:7px;overflow-wrap:anywhere;user-select:text}
+.activity-part h4{margin-top:0;color:var(--muted)}
+.activity-part+.activity-part{margin-top:5px}
+.activity-content .copy{line-height:1.75}
+.activity-content .copy code{display:inline;font:12px/1.6 ui-monospace,monospace;padding:1px 4px}
+.commands .copy{font:12px/1.75 ui-monospace,monospace;background:var(--sub);padding:10px 12px;border-radius:8px}
+.receipt,.event-body small{font-size:12px;color:var(--muted)}
+.warning,.warning .copy,.warning h4{color:var(--danger)!important}
+.warning{border-left:2px solid var(--danger);padding-left:10px}
+.activity summary{list-style:none}
+.excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.brief .excerpt{-webkit-line-clamp:4;line-height:1.75;white-space:pre-wrap;color:var(--ink)}
+.brief summary{color:var(--accent)}
+.brief summary span:not(.excerpt){display:block;padding:4px 0}
+.brief:not([open]) .less,.brief[open] .excerpt,.brief[open] .more,.event[open] .excerpt{display:none!important}
+.history-filters{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}
+.history-filters button{color:var(--muted);font-size:12px;padding:4px 9px;min-height:27px;border-radius:6px}
+.history-filters [aria-pressed=true]{color:var(--accent);background:var(--tint)}
+.timeline{padding-left:6px}
+.event{position:relative;border-left:1px solid var(--hair);padding:0 0 17px 17px}
+.event:last-child{border-color:transparent;padding-bottom:4px}
+.event:before{position:absolute;content:"";top:6px;left:-4.5px;width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px var(--bg)}
+.event[data-state=planned]:before{background:var(--accent)}
+.event[data-state=review]:before{background:var(--green)}
+.event[data-state=blocked]:before{background:var(--danger)}
+.event-top{display:flex;align-items:center;gap:8px;font-size:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.event-top strong{color:var(--ink);font-size:13px}
+.event-top time{margin-left:auto}
+.event[open] svg{transform:rotate(180deg)}
+.event summary:hover strong,.event[data-state=planned] .outcome{color:var(--accent)}
+.event[data-state=review] .outcome{color:var(--green)}
+.event[data-state=blocked] .outcome{color:var(--danger)}
+.event .excerpt{margin-top:4px}
+.event-body{padding:10px 0 4px}
+@container(max-width:475px){
+  .drawer .body{padding:16px 12px}
+  .activity-nav{gap:4px 10px}
+  .activity-nav button{font-size:12px}
 }

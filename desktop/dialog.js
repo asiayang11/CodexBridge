@@ -73,7 +73,7 @@ function transcript(data,refining=false){
     if(m.role==='system')return `<div class="system-note ${m.error?'red':''}">${esc(m.text)}
       ${m.fid?btn('go-feature','查看 '+m.fid,'right','link',m.fid):''}</div>`;
     if(m.role==='user')return `<div class="bubble"><p class="copy">${esc(m.text)}</p>${m.auto?'<small>本轮允许只读派发</small>':''}</div>`;
-    return `<article class="answer"><div class="row"><strong>${refining?'需求优化':m.stage==='summary'?'回执汇总':'协调 Agent'}</strong>${m.model?`<small>${esc(m.model)}</small>`:''}
+    return `<article class="answer"><div class="row"><strong>${refining?'需求优化':m.stage==='summary'?'回执汇总':'协调 Agent'}</strong>${m.model?`<small>${esc(modelLabel(m.model,m.effort))}</small>`:''}
       ${m.fid?btn('go-feature','查看 '+m.fid,'right','link',m.fid):''}</div>
       <p class="copy">${esc(m.text)}</p>${suggestion(m,last,refining)}</article>`;
   }).join('')+(data.busy?`<p class="thinking">${esc(data.phase)}…</p>`:'');

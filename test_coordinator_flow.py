@@ -49,6 +49,7 @@ class CoordinatorFlowTests(unittest.TestCase):
         tid = kw["thread_id"] or "coord-" + str(len(self.turns))
         kw["on_bound"](tid)
         kw["on_model"](kw["model"] or "default")
+        kw["on_effort"](kw["effort"] or "low")
         self.turns.append((tid, kw["prompt"]))
         return self.script.popleft()
 
@@ -56,6 +57,7 @@ class CoordinatorFlowTests(unittest.TestCase):
         name = Path(kw["cwd"]).name
         kw["on_bound"](kw["thread_id"] or "worker-" + name)
         kw["on_model"](kw["model"] or "default")
+        kw["on_effort"](kw["effort"] or "low")
         self.work.append((name, kw["write"], kw["thread_id"]))
         if not kw["write"] and not kw["thread_id"]:
             self.barrier.wait()  # Sequential execution would block here and fail the test.
@@ -83,9 +85,12 @@ class CoordinatorFlowTests(unittest.TestCase):
             m["role"] == "assistant" and expected in m["text"] for m in d["messages"]))
 
     def test_parallel_planning_summary_and_real_write_gate(self):
-        self.api._models = lambda: dict(options=[dict(id=x) for x in ("reader", "coordinator")])
+        self.api._models = lambda: dict(options=[dict(id=x, efforts=["medium","high"])
+                                                for x in ("reader", "coordinator")])
         initial = self.call("list")["models"]
-        self.call("setModels", previous=initial, models=dict(initial, plan="reader", chat="coordinator"))
+        settings = dict(initial, plan="reader", default="coordinator",
+                        efforts=dict(initial["efforts"], plan="high", default="medium"))
+        self.call("setModels", previous=initial, models=settings)
         self.script.extend([answer("分两项核查", action="draft", **self.draft),
                             answer("两项回执到齐")])
         result = self.call("dialog", mode="chat", text="先拆解并只读核查", auto=True)
@@ -93,7 +98,10 @@ class CoordinatorFlowTests(unittest.TestCase):
         history = self.wait_reply("main", "两项回执到齐")
         self.assertEqual([m["model"] for m in history["messages"] if m["role"] == "assistant"],
                          ["coordinator", "coordinator"])
+        self.assertEqual([m["effort"] for m in history["messages"] if m["role"] == "assistant"],
+                         ["medium", "medium"])
         for task in self.call("list")["features"]["F1"]["tasks"].values():
+            self.assertEqual(task["models"]["plan"]["effort"], "high")
             self.assertEqual(task["models"]["plan"]["actual"], "reader")
         self.assertCountEqual(self.work, [("api", False, ""), ("web", False, "")])
         self.assertEqual(len(self.turns), 2)

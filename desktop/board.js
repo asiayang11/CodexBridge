@@ -75,9 +75,19 @@ function createBoard(root,rpc,close){
     finally{busy=false;get('.app').removeAttribute('aria-busy');}
   }
   function page(name){epoch++;screen=name;dismiss();main.scrollTop=0;query='';filter='';}
-  let choices=[],defaults='',settings={},catalogRequest=null,modelError='';
-  const stages={plan:'只读规划与追问',run:'执行与返工',chat:'协调对话与汇总',refine:'需求优化'};
-  function modelName(stage){return settings[stage]||defaults||'Codex 默认';}
+  let choices=[],defaults='',defaultEffort='',settings={},catalogRequest=null,modelError='';
+  const stages={default:'空间默认',plan:'分析规划',run:'实现与返工',chat:'协调与汇总',refine:'需求优化'};
+  function selection(stage){
+    return {model:settings[stage]||settings.default,
+      effort:settings.efforts[stage]||(!settings[stage]?settings.efforts.default:'')};
+  }
+  function baseEffort(model){
+    return !model||model===defaults?defaultEffort:choices.find(x=>x.id===model)?.defaultEffort;
+  }
+  function modelName(stage){
+    const {model,effort}=selection(stage);
+    return modelLabel(model||defaults||'Codex 默认',effort||baseEffort(model));
+  }
   function paintModels(){
     for(const el of all('[data-stage]'))el.textContent=modelName(el.dataset.stage);
   }
@@ -86,37 +96,53 @@ function createBoard(root,rpc,close){
   }
   function fetchModels(refresh=false){
     if(!catalogRequest||refresh)catalogRequest=rpc({op:'models'}).then(r=>{
-      choices=r.options;defaults=r.default;modelError='';paintModels();
-    }).catch(e=>{modelError=e.message;catalogRequest=null;});
+      choices=r.options;defaults=r.default;defaultEffort=r.defaultEffort;modelError='';paintModels();
+    }).catch(e=>{choices=[];defaults='';defaultEffort='';modelError=e.message;catalogRequest=null;paintModels();});
     return catalogRequest;
   }
-  function selector(stage,id){
-    const selected=settings[stage]||'';
-    const opts=[{id:'',label:'跟随 Codex 默认'+(defaults?' · '+defaults:'')},...choices];
-    if(selected&&!opts.some(o=>o.id===selected))opts.push({id:selected,label:selected+' · 未在列表中'});
-    return `<select id="${id}" aria-label="${esc(stages[stage])}模型">${opts.map(o=>
-      `<option value="${esc(o.id)}" ${o.id===selected?'selected':''}>${esc(o.label)}</option>`).join('')}</select>`;
+  function options(rows,value){
+    if(value&&!rows.some(o=>o.id===value))rows.push({id:value,label:value+' · 不可用'});
+    return rows.map(o=>`<option value="${esc(o.id)}" ${o.id===value?'selected':''}>${esc(o.label)}</option>`).join('');
+  }
+  function picker(stage,label,model){
+    const batch=stage==='turn', inherits=!batch&&stage!=='default';
+    const first=inherits?'跟随空间':'跟随 Codex';
+    return `<div class="picker" data-picker="${stage}"><strong>${label}</strong>
+      <select id="${batch?'turn-model':'model-'+stage}" aria-label="${label}模型">
+        ${options([{id:'',label:first},...choices],model)}</select>
+      <select id="${batch?'turn-effort':'effort-'+stage}" aria-label="${label}推理强度"></select></div>`;
+  }
+  function syncPickers(initial=null){
+    const spaceModel=get('#model-default')?.value||defaults;
+    for(const row of all('[data-picker]')){
+      const k=row.dataset.picker,[model,effort]=row.querySelectorAll('select');
+      const stage=k!=='turn'&&k!=='default', inherits=stage&&!model.value;
+      const fallback=stage?spaceModel:defaults, id=model.value||fallback;
+      model.options[0].textContent=(stage?'跟随空间':'跟随 Codex')+(fallback?' · '+fallback:'');
+      const levels=choices.find(x=>x.id===id)?.efforts||[];
+      const base=(inherits&&get('#effort-default').value)||baseEffort(id);
+      const label=(inherits?'跟随空间':'默认')+(base?' · '+effortName(base):'');
+      const current=initial?initial[k]:effort.value;
+      const value=(initial||levels.includes(current))?current:'';
+      effort.innerHTML=options([{id:'',label},...levels.map(id=>({id,label:effortName(id)}))],value);
+      effort.disabled=!levels.length&&!value;
+    }
   }
   async function modelSettings(){
     await fetchModels(true);
-    modal('阶段模型',`<div class="body"><p>仅用于「${esc(space.name)}」接下来的任务，已启动的轮次保持原模型。</p>
+    modal('阶段模型',`<div class="body model-settings"><p>仅应用于「${esc(space.name)}」此后发起的任务。</p>
       ${modelError?`<p class="red">模型清单加载失败 · ${esc(modelError)}</p>`:''}
-      ${Object.entries(stages).map(([k,label])=>`<label class="field model-field">${label}${selector(k,'model-'+k)}</label>`).join('')}
-      <small>手动派发时可单独调整本批模型。模型选择不改变只读限制或写入确认。</small>
+      <div class="picker headings"><span>阶段</span><span>模型</span><span>推理强度</span></div>
+      ${Object.entries(stages).map(([k,label])=>picker(k,label,settings[k])).join('')}
+      <small>分析规划只读。确认写入后，按「实现与返工」的设置执行。<br>单独选择模型时，推理强度默认使用该模型的设置。</small>
       </div>${footer('save-models','保存设置')}`);
+    syncPickers(settings.efforts);
   }
   async function saveModels(){
-    const models=Object.fromEntries(Object.keys(stages).map(k=>[k,get('#model-'+k).value]));
+    const read=prefix=>Object.fromEntries(Object.keys(stages).map(k=>[k,get('#'+prefix+'-'+k).value]));
+    const models={...read('model'),efforts:read('effort')};
     const data=await rpc({op:'setModels',space:space.id,previous:settings,models});
     settings=data.models;paintModels();dismiss();notify('已保存当前空间的模型设置');
-  }
-  function receiptModels(task){
-    return ['plan','run','revise'].filter(k=>task.models?.[k]).map(k=>{
-      const r=task.models[k];
-      const name={plan:'规划',run:'执行',revise:'返工'}[k];
-      const value=r.actual||'请求 '+(r.requested||'Codex 默认');
-      return `<small>${name} · ${esc(value)}${r.actual&&r.requested&&r.actual!==r.requested?'（原选 '+esc(r.requested)+'）':''}</small>`;
-    }).join('');
   }
   async function home(){
     const data=await rpc({op:'spaces'});spaces=data.spaces;space=null;
@@ -336,22 +362,23 @@ function createBoard(root,rpc,close){
     const draft=items.every(([,t])=>t.state==='todo');
     const plan=eligibleTargets(f,'plan'),run=eligibleTargets(f,'run'),verify=stage(f)===2;
     const old=get('.drawer .body')?.scrollTop||0;
-    const expanded=all('details[open]').map(e=>e.dataset.key);
+    const panels=new Map(all('.drawer .activity').map(el=>[el.dataset.key,el.dataset.selected]));
+    const expanded=new Set(all('.drawer [data-event][open]').map(el=>el.closest('.activity').dataset.key+':'+el.dataset.event));
+    const filters=new Map(all('.drawer [data-history][aria-pressed=true]').map(el=>
+      [el.closest('.activity').dataset.key,el.dataset.history]));
+    const original=get('.drawer .original')?.open;
     modal(id+' · 需求详情',`<div class="body">
      <h1>${esc(f.title)}</h1>
      ${f.description?`<p class="copy">${esc(f.description)}</p>`:''}
-     ${f.original?`<details><summary>最初的描述</summary><p class="copy">${esc(f.original)}</p></details>`:''}
+     ${f.original?`<details class="original" ${original?'open':''}><summary>最初的描述</summary><p class="copy">${esc(f.original)}</p></details>`:''}
      <h3>共同验收条件</h3><p class="copy">${esc(f.criteria)}</p>
      <div class="row"><h3>项目任务 · ${items.length}</h3><i></i>${f.accepted?'':draft?btn('edit','编辑需求','edit','link'):btn('add','追加项目','plus','link')}</div>
      ${items.map(([k,t])=>{
        const waiting=t.after.filter(d=>f.tasks[d]?.state!=='review'),idle=!['planning','running'].includes(t.state);
        return `<section class="job"><div class="row"><code>${esc(k)}</code><i></i><em class="${['blocked','stale'].includes(t.state)?'red':''}">${states[t.state]}</em></div>
        <p class="copy">${esc(t.scope)}</p>${waiting.length?`<p>等待 ${esc(waiting.join('、'))}</p>`:''}
-       ${receiptModels(t)}
-       ${t.summary?`<div class="summary">${esc(t.summary)}</div>`:''}
-       ${t.risk?`<p class="red">${esc(t.risk)}</p>`:''}
-       <details data-key="${esc(k)}" ${expanded.includes(k)?'open':''}><summary>方案、测试与操作记录</summary>
-       ${[['仓库',t.roots.join('\n')],['方案',t.plan],['测试',t.tests],['工作区差异（含已有修改）',t.files.join('\n')],['会话',t.thread],['历史',t.history.join('\n')]].map(([h,v])=>v?`<h4>${h}</h4><p class="copy">${esc(v)}</p>`:'').join('')}</details>
+       ${t.risk?`<p class="warning copy">${esc(t.risk)}</p>`:''}
+       <div class="activity" data-key="${esc(k)}" data-selected="${esc(panels.get(k))}">${taskPanels(t,panels.get(k))}</div>
        ${!f.accepted&&idle&&!waiting.length?`<div class="job-actions">${btn('plan',t.state==='todo'?'只读规划':'调整方案','','light',k)}
         ${t.state==='planned'?btn('run','执行','','primary',k):''}
         ${t.plan&&['review','blocked'].includes(t.state)?btn('revise','定向返工','','light',k):''}</div>`:''}</section>`;
@@ -363,6 +390,12 @@ function createBoard(root,rpc,close){
      ${run.length?btn('run','执行已审方案 · '+run.length,'','primary'):''}
      ${verify?btn('verify','登记联测','','light'):''}
      ${verify&&f.verification?.passed?btn('accept','确认验收','check','primary'):''}</div>`,true);
+    for(const el of all('.drawer .activity')){
+      if(filters.has(el.dataset.key))filterHistory(el,filters.get(el.dataset.key));
+    }
+    for(const el of all('.drawer [data-event]')){
+      if(expanded.has(el.closest('.activity').dataset.key+':'+el.dataset.event))el.open=true;
+    }
     get('.drawer .body').scrollTop=old;
   }
 
@@ -377,13 +410,14 @@ function createBoard(root,rpc,close){
     if(['plan','run','revise'].includes(op))await fetchModels();
     const f=features[focusId],targets=proposal?.targets||(k?[k]:eligibleTargets(f,op));
     const writes=op==='run'||op==='revise';
+    const batch=selection(writes?'run':'plan');
     const labels={plan:'只读规划',run:'确认执行',revise:'定向返工',verify:'登记联测',accept:'验收需求'};
     const body=op==='accept'?`<p class="copy">${esc(f.criteria)}</p><h3>联测证据</h3><p class="copy">${esc(f.verification?.evidence)}</p><p>验收后该需求将归档为已完成，不能继续派发。</p>`:
       op==='verify'?`<p>只登记已完成的真实联测。项目自测无法替代联测。</p><label class="field">联测结果<select id="verdict"><option value="fail">未通过</option><option value="pass">已通过</option></select></label>
       <label class="field">联测证据<textarea id="evidence" rows="4" placeholder="测试环境、用例、命令及实际结果"></textarea></label>`:
       `<p>${op==='plan'?'调用 Codex 分析所选项目，不修改仓库。':'将调用 Codex 修改以下仓库并运行自测。请先核对范围和方案。'}</p>
-      <label class="field model-field">本次${writes?'执行':'规划'}模型${selector(writes?'run':'plan','turn-model')}</label>
-      <small>仅本批生效，不更改空间设置。</small>
+      <div class="turn-picker">${picker('turn',writes?'本次执行':'本次规划',batch.model)}
+      <small>模型和推理强度仅本批生效。</small></div>
       ${modelError?`<p class="red">${esc(modelError)}</p>`:''}
       ${targets.map(t=>`<div class="job"><strong>${esc(t)}</strong><p>${esc(f.tasks[t].roots.join(' · '))}</p>
       <div class="summary">${esc(op==='plan'?f.tasks[t].scope:f.tasks[t].plan)}</div>${writes?existingChanges(t,f.tasks[t]):''}</div>`).join('')}
@@ -391,6 +425,7 @@ function createBoard(root,rpc,close){
       <label class="check"><input type="checkbox" id="auto-summary" ${proposal?'checked':''}>完成后汇总本批回执 · ${esc(modelName("chat"))}</label>
       ${writes?'<p class="red">仅本次授权上列仓库写入。若任务或工作区变化，需重新核对。</p>':''}`;
     modal(labels[op],`<div class="body"><h3>${esc(focusId+' · '+f.title)}</h3>${body}</div>${footer('confirm',op==='verify'?'保存结果':op==='accept'?'确认验收':writes?'确认修改代码':'确认只读派发','back')}`);
+    if(get('#turn-model'))syncPickers({turn:batch.effort});
     const checks=all('.preserve');
     if(checks.length){
       const sync=()=>{get('[data-act=confirm]').disabled=checks.some(c=>!c.checked);};
@@ -410,7 +445,7 @@ function createBoard(root,rpc,close){
     const note=get('#note').value.trim();
     if(op==='revise'&&!note)throw Error('请填写返工要求');
     const preserve=Object.fromEntries(all('.preserve:checked').map(c=>[c.value,features[focusId].tasks[c.value].stamp]));
-    return mutate({op,targets,note,model:get("#turn-model").value,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
+    return mutate({op,targets,note,model:get("#turn-model").value,effort:get("#turn-effort").value,...(op==='plan'?{}:{preserve}),rev:pending.rev,confirm:true,summarize:get('#auto-summary').checked});
   }
   async function mutate(payload){
     const ids=payload.op==='new'?{}:{fid:focusId,rev:features[focusId].rev};
@@ -436,6 +471,17 @@ function createBoard(root,rpc,close){
   }
   root.addEventListener('click',event=>{
     if(!event.isTrusted)return;
+    const historyFilter=event.target.closest('button[data-history]');
+    if(historyFilter)return filterHistory(historyFilter.closest('.activity'),historyFilter.dataset.history);
+    const tab=event.target.closest('button[data-panel]');
+    if(tab){
+      const parent=tab.closest('.activity');
+      if(tab.getAttribute('aria-pressed')==='true')return;
+      parent.dataset.selected=tab.dataset.panel;
+      parent.innerHTML=taskPanels(features[focusId].tasks[parent.dataset.key],parent.dataset.selected);
+      parent.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+      return;
+    }
     const button=event.target.closest('button[data-act]');if(!button||button.disabled)return;
     const {act,id}=button.dataset;
     if(act==='exit'){close();return;}
@@ -482,6 +528,7 @@ function createBoard(root,rpc,close){
     if(t.id==='space-name'&&get('#no-project'))updateSelection();
   });
   root.addEventListener('change',({target:t})=>{
+    if(t.closest('[data-picker]'))syncPickers();
     if(t.id==='switch')execute(()=>enter(t.value));
     if(t.id==='filter'){filter=t.value;render();}
     if(t.classList.contains('target'))deps();
@@ -504,6 +551,11 @@ function createBoard(root,rpc,close){
       poll=setInterval(()=>update().catch(e=>notify(e.message,true)),2500);
     },
     pause(){active=false;clearInterval(poll);},
-    escape(){if(busy)return;if(layer.childElementCount)dismiss();else close();}
+    escape(){
+      if(busy)return;
+      if(!layer.childElementCount)return close();
+      if(get('[data-act=back]')&&focusId&&features[focusId])return detail(focusId);
+      dismiss();
+    }
   };
 }

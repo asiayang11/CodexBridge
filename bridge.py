@@ -69,8 +69,12 @@ def all_features(base, data, *, spaces=False):
             yield board["name"] + " · " + fid, item
 
 
+def timestamp():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def log(task, text):
-    task["history"].append(datetime.now().astimezone().isoformat(timespec="seconds") + " " + text)
+    task["history"].append(timestamp() + " " + text)
 
 
 def feature(features, fid):
@@ -175,12 +179,21 @@ def prepare(data, args, *, route=projects.route, occupied=None, space_name="协�
         token = uuid.uuid4().hex
         t.update(state="planning" if mode == "plan" else "running", job=token, pid=os.getpid(),
                  summary="只读分析中" if mode == "plan" else "执行中", tests="", risk="")
-        if key in getattr(args, "preserve", {}):
+        preserve = key in getattr(args, "preserve", {})
+        if preserve:
             prompt += "\n保留工作区已有修改，不得清理、覆盖或暂存。若需修改已有差异文件，停止并报告冲突。"
-            log(t, f"本次确认保留已有工作区修改 · {len(files)} 项")
         requested = getattr(args, "model", "")
-        t.setdefault("models", {})[mode] = dict(requested=requested, actual="")
-        log(t, mode + " " + args.note + " · 请求模型 " + (requested or "Codex 默认"))
+        selection = dict(requested=requested, actual="")
+        if getattr(args, "effort", ""):
+            selection["requestedEffort"] = args.effort
+        t.setdefault("models", {})[mode] = selection
+        if getattr(args, "space", None):
+            # One entry per dispatch. Keep free-form notes and test output separate,
+            # even when they contain the separators used by older text logs.
+            t["history"].append(dict(start=timestamp(), phase=mode, note=args.note, state=t["state"],
+                                     model=selection, preserved=len(files) if preserve else 0))
+        else:
+            log(t, mode + " " + args.note + " · 请求模型 " + (requested or "Codex 默认"))
         jobs.append(dict(key=key, token=token, roots=roots, prompt=prompt, thread=t["thread"], stamp=stamp))
     return jobs
 
@@ -209,13 +222,14 @@ def run_one(base, args, job, executor):
             t["thread"] = tid
 
     result = {}
-    reported = []
+    reported, sent = [], []
     try:
         before, _ = projects.snapshot(roots, read_only=not writing)
         require(not writing or before == job["stamp"], "派发期间工作区变化，已取消本次执行")
         raw = executor(cwd=roots[0], roots=roots, prompt=job["prompt"],
                        thread_id=job["thread"], write=writing, on_bound=bind,
-                       model=getattr(args, "model", None), on_model=reported.append)
+                       model=getattr(args, "model", None), on_model=reported.append,
+                       effort=getattr(args, "effort", ""), on_effort=sent.append)
         report = json.loads(raw)
         require(isinstance(report, dict) and all(isinstance(report.get(k), str)
                 for k in ("status", "summary", "tests", "risk")), "项目回执格式不完整")
@@ -237,10 +251,19 @@ def run_one(base, args, job, executor):
     with transaction(base, spaces=bool(space)) as data:
         t = current(data)
         t.update(job="", pid=0, last_job=job["token"], **result)
+        selection = t["models"][args.cmd]
         if reported:
-            t["models"][args.cmd]["actual"] = reported[-1]
-            log(t, args.cmd + " · 服务端模型 " + " → ".join(reported))
-        log(t, " · ".join([t["state"], t["summary"], t["tests"], t["risk"]]))
+            selection["actual"] = reported[-1]
+        if sent:
+            selection["effort"] = sent[-1]
+        if space:
+            # A bound job exclusively owns this task until its receipt is saved.
+            t["history"][-1].update(end=timestamp(), state=t["state"], model=selection,
+                                    summary=t["summary"], tests=t["tests"], risk=t["risk"])
+        else:
+            if reported:
+                log(t, args.cmd + " · 服务端模型 " + " → ".join(reported))
+            log(t, " · ".join([t["state"], t["summary"], t["tests"], t["risk"]]))
     return key, result["state"], result["risk"]
 
 
