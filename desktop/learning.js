@@ -91,3 +91,415 @@ function learningEntry(m,index){
     <h2>${esc(m.question)||(summary?'总结当前会话和全部子分支':'')}</h2>${content}
   </article>`;
 }
+
+function learningLibrary(spaces,archive){
+  const visible=spaces.filter(s=>!!s.archived===archive), archived=spaces.filter(s=>s.archived).length;
+  const example=!archive&&!spaces.some(s=>s.example);
+  return `<section class="wrap learn-library">
+    <div class="heading">
+      <div><h1>${archive?'已归档':'学习空间'}</h1><p>${archive?'恢复空间即可继续学习。':'沿主线阅读，遇到想深挖的概念，另开分支追问。'}</p></div>
+      <div class="row">
+        ${archive?learnButton('home','返回学习空间','back'):archived?learnButton('archived','已归档 · '+archived,'archive'):''}
+        ${archive?'':learnButton('new','新建空间','plus','primary')}
+      </div>
+    </div>
+    ${visible.map(s=>`<div class="row learn-shelf">
+      <span class="emblem">${icon('branch',19)}</span>
+      ${archive?'<div class="learn-label">':`<button type="button" data-learn="open" class="learn-label" data-id="${esc(s.id)}">`}
+        <strong>${esc(s.name)} ${s.example?'<em>示例</em>':''}</strong>
+        <small>${esc(s.count)} 个分支 · 上次读到 ${esc(s.activeTitle)}${s.project?' · '+esc(s.project.name):''}</small>
+      ${archive?'</div>':'</button>'}
+      <small class="learn-date">${esc(s.updated.slice(0,10))}</small>
+      ${archive?learnButton('restore','恢复','refresh','light',s.id):
+        `<button data-learn="rename" class="mini" aria-label="重命名" title="重命名" data-id="${esc(s.id)}">${icon('edit')}</button>
+         <button data-learn="archive" class="mini" aria-label="归档" title="归档" data-id="${esc(s.id)}">${icon('archive')}</button>`}
+    </div>`).join('')}
+    ${!visible.length&&!example?'<p class="empty">这里还没有学习空间</p>':''}
+    ${example?`<div class="learn-example">
+      <div><h2>${icon('branch',18)}OnlinePS 在 AML 中的定位</h2>
+        <p>从一条短视频的推荐过程出发。点开「FID 是什么？」深入追问，再回到主线继续读。</p></div>
+      ${learnButton('example','打开示例','right','light')}
+    </div>`:''}
+  </section>`;
+}
+
+function learningForm(draft){
+  return `<section class="wrap learn-form">
+    <div><h1>新建学习空间</h1><p>从一个问题开始，随时可以在回答中选一段话，分支追问。</p></div>
+    <label class="field">空间名称<input id="learn-name" maxlength="80" autocomplete="off" value="${esc(draft.name)}" placeholder="想学什么？"></label>
+    <label class="field">第一个问题（可选）<textarea id="learn-first" maxlength="12000" rows="5" placeholder="可以先请 Codex 列出学习主线…">${esc(draft.question)}</textarea></label>
+    <div class="learn-project">
+      ${draft.options?`<label class="field">只读项目目录（可选）
+        <select id="learn-project"><option value="">不关联项目</option>
+          ${draft.options.map((o,i)=>`<option value="${i}" ${draft.selected===String(i)?'selected':''}>${esc(o.name+' · '+o.root)}</option>`).join('')}
+        </select></label>
+        <small>${draft.options.length?'学习时允许 Codex 只读分析所选目录。':'未找到可用目录，仍可直接学习。'}</small>`:
+        `${learnButton('project','关联项目','folder','light')}<small>可选，仅在需要结合本地代码学习时使用。</small>`}
+    </div>
+    <div class="actions">${learnButton('home','取消')}${learnButton('create','创建空间','','primary')}</div>
+  </section>`;
+}
+
+function learningController({main,get,rpc,notify,execute}){
+  const reader=learningReader({main,get,rpc,notify});
+  let mode='list', active=false, spaces=[], draft={}, opened='';
+  async function library(archive=false){
+    const data=await rpc({op:'learningList'});
+    if(!active)return;
+    mode=archive?'archived':'list';
+    spaces=data.spaces;
+    main.innerHTML=learningLibrary(spaces,archive);
+    main.scrollTop=0;
+  }
+  async function home(){
+    active=true;
+    if(mode==='reading')await reader.pause();
+    await library();
+  }
+  function editName(button,id){
+    if(get('#learn-title'))return get('#learn-title').focus();
+    const row=button.closest('.learn-shelf');
+    row.innerHTML=`<label class="learn-rename">
+        <input id="learn-title" aria-label="新的空间名称" maxlength="80" value="${esc(spaces.find(s=>s.id===id).name)}">
+        ${learnButton('save-name','保存','','primary',id)}${learnButton('home','取消')}</label>`;
+    get('#learn-title').select();
+  }
+  function form(){
+    mode='new';
+    main.innerHTML=learningForm(draft);
+    main.scrollTop=0;
+    get('#learn-name').focus();
+  }
+  async function enter(request){
+    const data=await rpc(request);
+    mode='reading';opened=data.id;
+    if(active)reader.open(data);
+  }
+  async function action(button){
+    const {learn,id}=button.dataset;
+    switch(learn){
+      case 'home':return home();
+      case 'archived':return library(true);
+      case 'rename':return editName(button,id);
+      case 'save-name':{
+        const name=get('#learn-title').value.trim();
+        if(!name)throw Error('请填写空间名称');
+        await rpc({op:'learningRename',space:id,name});
+        return library();
+      }
+      case 'archive':case 'restore':{
+        const archived=learn==='archive';
+        await rpc({op:'learningArchive',space:id,archived});
+        await library(!archived&&spaces.filter(s=>s.archived).length>1);
+        notify(archived?'空间已归档，可在「已归档」中恢复':'空间已恢复');
+        return;
+      }
+      case 'new':draft={};return form();
+      case 'project':{
+        const {catalog}=await rpc({op:'catalog'});
+        draft.options=catalog.flatMap(p=>p.roots.map(root=>({name:p.name,id:p.id,root})));
+        if(active){
+          main.innerHTML=learningForm(draft);
+          get('#learn-project').focus();
+        }
+        return;
+      }
+      case 'create':{
+        const name=get('#learn-name').value.trim(),question=get('#learn-first').value.trim();
+        if(!name)throw Error('请填写空间名称');
+        const selected=draft.options?.[get('#learn-project')?.value];
+        const project=selected?{id:selected.id,root:selected.root}:null;
+        await enter({op:'learningNew',name,project,question});
+        draft={};return;
+      }
+      case 'open':return enter({op:'learningGet',space:id});
+      case 'example':return enter({op:'learningExample'});
+      default:if(mode==='reading')return reader.action(learn,id);
+    }
+  }
+  main.addEventListener('input',({target:t})=>{
+    if(t.id==='learn-name')draft.name=t.value;
+    if(t.id==='learn-first')draft.question=t.value;
+    if(t.id==='learn-project')draft.selected=t.value;
+  });
+  main.addEventListener('click',e=>{
+    const button=e.target.closest('button[data-learn]');
+    if(!e.isTrusted||!active||!button||button.disabled)return;
+    execute(()=>action(button));
+  });
+  main.addEventListener('keydown',e=>{
+    if(!active||!e.isTrusted||e.isComposing||e.key!=='Enter'||e.repeat)return;
+    const submit=e.target.id==='learn-title'?'save-name':(e.metaKey||e.ctrlKey)?
+      ({'learn-question':'send','learn-first':'create','learn-name':'create'})[e.target.id]:null;
+    if(!submit)return;
+    e.preventDefault();
+    const button=get(`[data-learn="${submit}"]`);
+    if(button&&!button.disabled)execute(()=>action(button));
+  });
+  return {
+    home,
+    async show(){
+      active=true;
+      if(mode==='reading')return enter({op:'learningGet',space:opened});
+      if(mode==='new')return form();
+      return library(mode==='archived');
+    },
+    pause(){
+      active=false;
+      if(mode==='reading')reader.pause();
+    },
+    escape(){
+      if(mode==='reading')return reader.escape();
+      if(mode==='new'||get('#learn-title')){execute(home);return true;}
+      return false;
+    }
+  };
+}
+
+function learningReader({main,get,rpc,notify}){
+  let space, node, index, selection, live=false, revision=0, timer, saveTimer;
+  let saving=Promise.resolve();
+  // Keep the main question intact while drafting a side question, even across tab switches.
+  const drafts=new Map();
+  function draft(){
+    if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null});
+    return drafts.get(node.id);
+  }
+  function save(target,activate=false){
+    const payload={op:'learningPosition',space:space.id,node:target.id,scroll:target.scroll,activate};
+    saving=saving.then(()=>rpc(payload)).catch(e=>notify('阅读位置未保存 · '+e.message,true));
+    return saving;
+  }
+  function flush(){
+    clearTimeout(saveTimer);
+    const scroll=get('#learn-scroll');
+    if(scroll?.clientHeight)node.scroll=Math.max(0,Math.round(scroll.scrollTop));
+    return save(node);
+  }
+  function pause(){
+    if(!live)return saving;
+    live=false;revision++;clearTimeout(timer);
+    selection=null;
+    return flush();
+  }
+  function poll(){
+    clearTimeout(timer);
+    if(!live||!index.pending.size)return;
+    const mark=revision;
+    timer=setTimeout(async()=>{
+      try{
+        const next=await rpc({op:'learningGet',space:space.id});
+        if(!live||mark!==revision)return;
+        const latest=learningIndex(next);
+        if([...index.pending].some(id=>!latest.pending.has(id))){
+          const changed=index.pending.has(node.id)&&!latest.pending.has(node.id);
+          // Keep the current local cursor. Reading progress may still be queued for saving.
+          for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
+          space=next;index=latest;node=space.nodes[node.id];
+          get('.learn-tree').innerHTML=learningOutline(index,node.id);
+          if(changed){
+            const view=get('#learn-scroll'), pos=view.scrollTop;
+            get('#learn-log').innerHTML=transcript();
+            view.scrollTop=pos;
+            controls();
+          }
+        }
+      }catch(e){
+        if(live&&mark===revision)notify(e.message,true);
+      }
+      if(live&&mark===revision)poll();
+    },1800);
+  }
+  function transcript(){
+    if(!node.messages.length)return `<div class="learn-start"><h2>${esc(space.name)}</h2>
+      <p>在下方写下第一个问题。收到回答后，点「分支追问」就能另开会话，保留这里的阅读位置。</p></div>`;
+    return node.messages.map(m=>learningEntry(m,index)).join('');
+  }
+  function controls(){
+    const {fork}=draft(), pending=index.pending.has(node.id);
+    const input=get('#learn-question');
+    const summary=get('[data-learn="summary"]');
+    summary.disabled=!!fork||pending||!node.messages.some(m=>m.status==='done');
+    for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
+    get('[data-learn="send"]').disabled=(!fork&&pending)||!input.value.trim();
+    get('#learn-mode').textContent=fork?'新分支 · 继承至这条回答':pending?'回答中…':node.parent?'在当前分支继续':'在主线继续';
+  }
+  function composer(){
+    const {fork,text}=draft(), input=get('#learn-question');
+    const target=get('#learn-context');
+    target.innerHTML=fork?`<div class="row learn-quote">
+      ${icon('branch')}<span>${esc(fork.quote||node.messages.find(m=>m.id===fork.anchor)?.question)}</span>
+      ${learnButton('cancel-fork','取消分支','close','mini')}
+    </div>`:'';
+    input.value=fork?fork.text:text;
+    input.placeholder=fork?'只在新分支里提问…':node.parent?'继续讨论这个问题…':'在主线提问…';
+    get('[data-learn="send"]').setAttribute('aria-label',fork?'创建分支并发送':'发送');
+    controls();
+  }
+  function source(){
+    if(!node.parent)return '';
+    const origin=space.nodes[node.parent].messages.find(m=>m.id===node.anchor);
+    return `<div class="learn-source">
+      ${learnButton('source','查看分叉处','branch','link')}
+      <span>${esc(node.quote||origin?.question)}</span></div>`;
+  }
+  function open(data,current=data.active){
+    clearTimeout(saveTimer);
+    live=true;revision++;selection=null;
+    space=data;node=data.nodes[current];index=learningIndex(data);
+    const count=index.counts.get(node.id)||0;
+    const parent=space.nodes[node.parent],title=parent?node.title:space.name;
+    main.innerHTML=`<div class="learn-room">
+      <aside class="learn-aside">
+        <div class="learn-book">
+          ${learnButton('home','学习空间','back')}
+          <h2>${esc(space.name)}</h2>
+          ${space.project?`<small title="${esc(space.project.root)}">${icon('folder',14)}${esc(space.project.name)} · 只读</small>`:''}
+        </div>
+        <div class="row learn-tree-label">分支树<i></i>${index.tree.length-1} 个分支</div>
+        <nav class="learn-tree" aria-label="分支树">${learningOutline(index,node.id)}</nav>
+      </aside>
+      <button type="button" class="learn-shade" data-learn="toggle" aria-label="收起分支树"></button>
+      <div class="learn-reading">
+        <div class="row learn-bar">
+          ${learnButton('toggle','分支树','branch','learn-toggle')}
+          ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,parent.title):'<small>主线</small>'}
+          <strong title="${esc(title)}">${esc(title)}</strong>
+          ${learnButton('summary',count?'总结 · 含 '+count+' 个分支':'总结','spark','light','','只总结本会话及截至此刻的全部子分支')}
+        </div>
+        <div id="learn-scroll" tabindex="0" aria-label="阅读区">
+          <div class="learn-column">${source()}<div id="learn-log">${transcript()}</div></div>
+        </div>
+        <div class="learn-foot">
+          <div class="compose learn-column">
+            <div id="learn-selection"></div>
+            <div class="compose-inner">
+              <div id="learn-context"></div>
+              <textarea id="learn-question" rows="2" aria-label="输入学习问题" maxlength="12000"></textarea>
+              <div class="row"><small id="learn-mode"></small><i></i>
+                <small class="learn-keys">⌘ Enter</small>
+                ${learnButton('send','','send','primary send','','发送（⌘ Enter）')}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    composer();
+    main.scrollTop=0;
+    const scroll=get('#learn-scroll');
+    scroll.scrollTop=node.scroll;
+    scroll.addEventListener('scroll',()=>{
+      if(!live||scroll!==get('#learn-scroll')||!scroll.clientHeight)return;
+      node.scroll=Math.max(0,Math.round(scroll.scrollTop));
+      clearTimeout(saveTimer);
+      saveTimer=setTimeout(()=>save(node),400);
+    });
+    const here=get('.learn-tree [aria-current=true]');
+    here?.scrollIntoView({block:'nearest'});
+    if(!node.messages.length)get('#learn-question').focus({preventScroll:true});
+    poll();
+  }
+  function toggle(){
+    const room=get('.learn-room');
+    room.classList.toggle('learn-expanded');
+    if(room.classList.contains('learn-expanded'))get('.learn-tree [aria-current=true]')?.scrollIntoView({block:'nearest'});
+  }
+  async function navigate(id,anchor){
+    await flush();
+    if(!live)return;
+    open(space,id);
+    if(anchor){
+      const entry=[...main.querySelectorAll('[data-message]')].find(e=>e.dataset.message===anchor);
+      if(entry){
+        entry.scrollIntoView({block:'start'});
+        node.scroll=Math.round(get('#learn-scroll').scrollTop);
+      }
+    }
+    await save(node,true);
+  }
+  async function submit(learn,id){
+    const {fork}=draft();
+    let request={space:space.id,node:node.id};
+    if(learn==='send'){
+      const question=get('#learn-question').value.trim();
+      if(!question)return;
+      request=fork?{...request,op:'learningFork',question,anchor:fork.anchor,quote:fork.quote}:
+        {...request,op:'learningAsk',question};
+    }else if(learn==='summary')request={...request,op:'learningSummary'};
+    else request={...request,op:'learningRetry',message:id};
+    clearTimeout(timer);revision++;
+    const input=get('#learn-question');
+    input.readOnly=true;
+    try{
+      await flush();
+      const next=await rpc(request);
+      if(learn==='send'){
+        if(fork)draft().fork=null;
+        else draft().text='';
+      }
+      if(!live)return;
+      const created=request.op==='learningFork';
+      open(next,created?next.active:node.id);
+      if(!created){
+        get('.learn-entry:last-child')?.scrollIntoView({block:'start'});
+      }
+    }finally{input.readOnly=false;poll();}
+  }
+  function resetSelection(){
+    selection=null;
+    get('#learn-selection')?.replaceChildren();
+  }
+  function startFork(anchor){
+    const {fork}=draft();
+    if(fork&&fork.text&&fork.anchor!==anchor)throw Error('请先发送或取消正在编辑的分支追问');
+    const quote=selection?.anchor===anchor?selection.quote:'';
+    if(quote.length>4000)throw Error('请缩短引用到 4,000 字以内');
+    draft().fork={anchor,quote,text:fork?.text||''};
+    resetSelection();composer();
+    get('#learn-question').focus({preventScroll:true});
+  }
+  function cancelFork(){
+    draft().fork=null;composer();
+    get('#learn-question').focus({preventScroll:true});
+  }
+  main.addEventListener('input',({target:t})=>{
+    if(!live||t.id!=='learn-question')return;
+    (draft().fork||draft()).text=t.value;
+    controls();
+  });
+  main.addEventListener('mouseup',e=>{
+    if(!live||!e.isTrusted||e.target.closest('[data-learn="fork"]'))return;
+    resetSelection();
+    const answer=e.target.closest('[data-answer]');
+    if(!answer)return;
+    const selected=main.getRootNode().getSelection?.()||main.ownerDocument.getSelection();
+    const quote=selected?.toString().trim();
+    if(!quote||!answer.contains(selected.anchorNode)||!answer.contains(selected.focusNode))return;
+    selection={anchor:answer.dataset.answer,quote};
+    get('#learn-selection').innerHTML=learnButton('fork','引用选中内容追问','branch','light',selection.anchor);
+  });
+  return {
+    open,pause,
+    action(learn,id){
+      if(!live)return;
+      switch(learn){
+        case 'toggle':return toggle();
+        case 'node':return navigate(id);
+        case 'parent':return navigate(node.parent);
+        case 'source':return navigate(node.parent,node.anchor);
+        case 'fork':return startFork(id);
+        case 'cancel-fork':return cancelFork();
+        case 'send':case 'summary':case 'retry':return submit(learn,id);
+      }
+    },
+    escape(){
+      if(!live)return false;
+      if(get('.learn-expanded'))toggle();
+      else if(selection)resetSelection();
+      else if(draft().fork)cancelFork();
+      else return false;
+      return true;
+    }
+  };
+}
