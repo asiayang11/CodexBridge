@@ -1,0 +1,153 @@
+"""Dashboard acceptance tests using only new empty, temporary project directories."""
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from desktop_api import Dashboard
+from learning_space import turn
+
+
+class LearningAPI(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "empty-project"
+        self.root.mkdir()
+        self.projects = [dict(id="empty", name="新项目", roots=[str(self.root)])]
+        self.calls = []
+        self.api = Dashboard(self.base, catalog=lambda: self.projects, learner=self.answer)
+        self.addCleanup(self.api.close)
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+
+    def answer(self, **data):
+        self.calls.append(data)
+        if data["question"] == "阻塞" or data["summary"]:
+            if not self.release.wait(5):
+                raise AssertionError("timed out")
+        if data["question"] == "失败" and len(self.calls) == 1:
+            raise RuntimeError("模拟失败")
+        return "答 " + data["question"], "test"
+
+    def call(self, op, **data):
+        return self.api.handle(dict(data, op="learning" + op))
+
+    def new(self, **params):
+        self.book = self.call("New", name="新主题", **params)
+        self.sid = self.book["id"]
+        return self.book["root"]
+
+    def wait(self, node, status="done"):
+        for _ in range(200):
+            self.book = self.call("Get", space=self.sid)
+            msg = self.book["nodes"][node]["messages"][-1]
+            if msg["status"] != "pending":
+                self.assertEqual(msg["status"], status, msg)
+                return msg["id"]
+            time.sleep(.01)
+        self.fail("worker did not finish")
+
+    def fork(self, node, anchor, question):
+        return self.call("Fork", space=self.sid, node=node, anchor=anchor, question=question, quote="引文")["active"]
+
+    def test_example_resume_and_archive(self):
+        book = self.call("Example")
+        sid = book["id"]
+        node = list(book["nodes"])[3]
+        self.call("Position", space=sid, node=node, scroll=123.5, activate=True)
+        self.call("Rename", space=sid, name="我的 OnlinePS")
+        self.call("Archive", space=sid, archived=True)
+        with self.assertRaises(ValueError):
+            self.call("Ask", space=sid, node=node, question="不能提问")
+        self.call("Archive", space=sid, archived=False)
+        again = self.call("Example")
+        self.assertEqual((again["active"], again["nodes"][node]["scroll"]), (node, 123.5))
+        self.assertEqual(again["name"], "我的 OnlinePS")
+        self.assertEqual(len(self.call("List")["spaces"]), 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.api.handle(dict(op="spaces"))["spaces"], [])
+
+    def test_fork_snapshot_summary_and_parallel_navigation(self):
+        root = self.new(question="A")
+        a = self.wait(root)
+        self.call("Ask", space=self.sid, node=root, question="B")
+        self.wait(root)
+        first = self.fork(root, a, "a1")
+        a1 = self.wait(first)
+        deep = self.fork(first, a1, "aa1")
+        self.wait(deep)
+        self.assertEqual([r["question"] for r in self.calls[-1]["records"]], ["A", "a1"])
+        self.assertEqual(self.calls[-1]["records"][-1]["quote"], "引文")
+        self.assertEqual(len(self.book["nodes"][root]["messages"]), 2)
+        other = self.fork(root, a, "a2")
+        self.wait(other)
+        self.assertEqual([r["question"] for r in self.calls[-1]["records"]], ["A"])
+        snapshot = self.call("Summary", space=self.sid, node=first)
+        self.assertEqual(snapshot["nodes"][first]["messages"][-1]["scope"], 1)
+        later = self.fork(first, a1, "之后才提问")
+        self.wait(later)
+        self.release.set()
+        self.wait(first)
+        self.assertEqual(self.book["active"], later)
+        summary = next(c for c in self.calls if c["summary"])
+        self.assertEqual([r["question"] for r in summary["records"]], ["a1", "aa1"])
+        self.assertIsNone(summary["project"])
+        self.call("Summary", space=self.sid, node=root)
+        self.wait(root)
+        self.assertEqual([r["question"] for r in self.calls[-1]["records"]],
+                         ["A", "B", "a1", "aa1", "之后才提问", "a2"])
+
+    def test_single_flight_and_cancelled_process(self):
+        node = self.new(question="阻塞")
+        with self.assertRaisesRegex(ValueError, "正在回答"):
+            self.call("Ask", space=self.sid, node=node, question="重复")
+        with self.assertRaisesRegex(ValueError, "等待"):
+            self.call("Archive", space=self.sid, archived=True)
+        self.release.set()
+        self.wait(node)
+        with self.api.learning.books.edit(self.sid) as book:
+            book["nodes"][node]["messages"].append(turn("崩溃前的问题"))
+        self.wait(node, "error")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_retry_does_not_change_preexisting_branch(self):
+        root = self.new(question="失败")
+        failed = self.wait(root, "error")
+        self.call("Ask", space=self.sid, node=root, question="B")
+        anchor = self.wait(root)
+        self.call("Retry", space=self.sid, node=root, message=failed)
+        self.wait(root)
+        self.wait(self.fork(root, anchor, "追问"))
+        self.assertEqual([r["question"] for r in self.calls[-1]["records"]], ["B"])
+        with self.assertRaisesRegex(ValueError, "重试"):
+            self.call("Retry", space=self.sid, node=root, message=failed)
+
+    def test_only_one_registered_root_and_revalidate_on_use(self):
+        selection = dict(id="empty", root=str(self.root))
+        with self.assertRaises(ValueError):
+            self.new(project=dict(selection, root=str(self.base)))
+        with self.assertRaises(ValueError):
+            self.new(project=dict(selection, path="any"))
+        root = self.new(project=selection, question="看项目")
+        self.wait(root)
+        self.assertEqual(self.calls[0]["project"], str(self.root))
+        self.projects.clear()
+        self.call("Ask", space=self.sid, node=root, question="目录已经移除")
+        self.wait(root, "error")
+        self.assertEqual(len(self.calls), 1)
+        self.release.set()
+        self.call("Summary", space=self.sid, node=root)
+        self.wait(root)
+        self.assertIsNone(self.calls[-1]["project"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_invalid_turns_are_atomic(self):
+        root = self.new()
+        for op, args in [("Summary", {}), ("Ask", dict(question=" ")), ("Ask", dict(question="x"*12001)),
+                         ("Position", dict(scroll=-1, activate=True)), ("Ask", dict(question="x", cwd="/"))]:
+            with self.subTest(op), self.assertRaises(ValueError):
+                self.call(op, space=self.sid, node=root, **args)
+        self.assertEqual(self.call("Get", space=self.sid), self.book)

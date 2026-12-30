@@ -265,7 +265,7 @@ def _draft(req, route):
 
 class Dashboard:
     def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None,
-                 models=transport.list_models, planner=None):
+                 models=transport.list_models, planner=None, learner=None):
         self.base = Path(base)
         self._executor = executor
         self._catalog = catalog
@@ -277,6 +277,8 @@ class Dashboard:
         self.coord = Coordinator(self, converse)
         from planning import Planner
         self.planner = Planner(self, planner)
+        from learning import Learning
+        self.learning = Learning(self.base, lambda: _catalog(self._catalog), learner)
 
     def launch(self, args, jobs, batch=None):
         futures = [self._pool.submit(bridge.run_one, self.base, args, job, self._executor) for job in jobs]
@@ -286,6 +288,7 @@ class Dashboard:
     def close(self, wait=True):
         with self._writes:
             self._closed = True
+        self.learning.close(wait)
         self.planner.pool.shutdown(wait=wait)
         self._pool.shutdown(wait=wait)
         self.coord.pool.shutdown(wait=wait)
@@ -301,6 +304,8 @@ class Dashboard:
         req = dict(request)
         op = _text(req, "op")
         req.pop("op")
+        if op.startswith("learning"):
+            return self.learning.handle(op, req)
         if op in ("saveCapability", "analyzeCapability"):
             return self.planner.capability(req, analyze=op == "analyzeCapability")
         if op == "autoplan":

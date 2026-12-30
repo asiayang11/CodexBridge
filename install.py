@@ -16,6 +16,7 @@ BUNDLE = "local.codexbridge.collaboration"
 FILES = ("desktop.py", "desktop_api.py", "cdp_pipe.py", "bridge.py", "projects.py", "panel.py",
          "project_catalog.py", "transport.py", "space_cli.py", "coordinator.py", "coordination_prompts.py",
          "prompts/coordinator.md", "prompts/refine.md", "desktop/dialog.js",
+         "learning.py", "learning_context.py", "learning_space.py", "learning_model.py", "examples/onlineps.json",
          "planning.py", "planning_models.py", "desktop/planning.js", "desktop/activity.js",
          "desktop/board.css", "desktop/inject.js", "desktop/board.js")
 HOST = Path("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")
