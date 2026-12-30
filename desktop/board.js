@@ -45,7 +45,7 @@ function createBoard(root,rpc,close){
   const all=s=>Array.from(root.querySelectorAll(s));
   let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',busy=false,poll=0;
   let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
-  let studying=false;
+  let studying=false,resumeStudy=false;
   root.innerHTML=`<div class="app"><header>
     <button data-act="home" class="crumb" title="返回当前应用的空间列表">${icon('layers',20)}<span>${esc(title)}</span></button>
     <nav class="apps" aria-label="切换应用">
@@ -110,7 +110,13 @@ function createBoard(root,rpc,close){
     if(busy)return;
     busy=true;get('.app').setAttribute('aria-busy','true');
     try{await fn();}catch(e){notify(e.message,true);}
-    finally{busy=false;get('.app').removeAttribute('aria-busy');}
+    finally{
+      busy=false;get('.app').removeAttribute('aria-busy');
+      if(resumeStudy){
+        resumeStudy=false;
+        if(active&&studying)execute(study.show);
+      }
+    }
   }
   function page(name){epoch++;screen=name;dismiss();main.scrollTop=0;query='';filter='';}
   let choices=[],defaults='',defaultEffort='',settings={},catalogRequest=null,modelError='';
@@ -777,7 +783,8 @@ function createBoard(root,rpc,close){
   return {
     show(){
       active=true;clearInterval(poll);
-      if(studying)execute(study.show);
+      if(studying&&busy)resumeStudy=true;
+      else if(studying)execute(study.show);
       else if(!main.childElementCount)execute(home);
       else if(!layer.childElementCount&&screen==='home')execute(home);
       else if(!layer.childElementCount)update().catch(e=>notify(e.message,true));

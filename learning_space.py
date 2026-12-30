@@ -90,5 +90,8 @@ class Notebooks:
                 # Reopening the example must retain all user-added branches.
                 sid = next((s["id"] for s in self.list() if s["example"]), None)
             space = self.read(sid) if sid is not None else create()
+            before = json.dumps(space, ensure_ascii=False) if sid is not None else None
             yield space
-            atomic(self.folder / (space["id"] + ".json"), json.dumps(space, ensure_ascii=False))
+            after = json.dumps(space, ensure_ascii=False)
+            if after != before:
+                atomic(self.folder / (space["id"] + ".json"), after)

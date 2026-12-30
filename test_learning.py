@@ -114,6 +114,10 @@ class LearningAPI(unittest.TestCase):
 
     def test_single_flight_and_cancelled_process(self):
         node = self.new(question="阻塞")
+        path = self.api.learning.books.folder / (self.sid + ".json")
+        inode = path.stat().st_ino
+        self.call("Get", space=self.sid)
+        self.assertEqual(inode, path.stat().st_ino)
         with self.assertRaisesRegex(ValueError, "正在回答"):
             self.call("Ask", space=self.sid, node=node, question="重复")
         with self.assertRaisesRegex(ValueError, "等待"):
