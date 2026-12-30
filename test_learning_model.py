@@ -25,7 +25,7 @@ class LearningModel(unittest.TestCase):
     def ask(self, project=None, summary=False, history="来源"):
         return learning_model.answer_question(cwd=self.cwd, resolve_project=(lambda: project) if project else None,
                                               records=[{"answer": history}],
-                                              question="继续", summary=summary)
+                                              question="只总结例子" if summary else "继续", summary=summary)
 
     def test_project_is_used_only_for_explicitly_linked_questions(self):
         with patch("transport.plan_once", self.fake):
@@ -34,7 +34,7 @@ class LearningModel(unittest.TestCase):
             self.ask(self.project, summary=True)
         self.assertEqual([(r["text_only"], r["cwd"]) for r in self.calls],
                          [(True, str(self.cwd)), (False, str(self.project)), (True, str(self.cwd))])
-        self.assertNotIn("继续", self.calls[2]["prompt"])
+        self.assertIn("只总结例子", self.calls[2]["prompt"])
 
     def test_oversized_answer_includes_first_middle_and_last(self):
         history = "开头" + "一" * 49000 + "中间" + "二" * 49000 + "末尾"

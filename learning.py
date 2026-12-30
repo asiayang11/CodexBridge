@@ -136,7 +136,10 @@ class Learning:
                   "learningFork": ("node", "anchor", "quote", "question"),
                   "learningRetry": ("node", "message"), "learningSummary": ("node",)}
         require(op in fields, "未知学习操作")
-        _fields(req, *fields[op])
+        if op == "learningSummary" and "question" in req:
+            _fields(req, "node", "question")
+        else:
+            _fields(req, *fields[op])
         with self.lock:
             require(not self.closed, "工作空间已关闭")
             lease = None
@@ -157,7 +160,7 @@ class Learning:
                         summary = old["kind"] == "summary"
                         question = old["question"]
                     elif summary:
-                        question = "总结当前会话和全部子分支"
+                        question = _text(req.get("question", "总结当前会话和全部子分支"), 12000)
                     else:
                         question = _text(req["question"], 12000)
                     if op == "learningFork":

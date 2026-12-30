@@ -224,6 +224,11 @@ def exercise(app):
         learn('summary')
         present('.learn-entry:last-child .learn-answer')
         assert "2 个子分支" in js(locate('.learn-scope') + '.textContent')
+        click('#learn-question','/总结 用一句话说清楚')
+        assert "总结当前会话" in js(locate('#learn-mode')+'.textContent')
+        learn('send')
+        present('.learn-entry:last-child .learn-answer')
+        assert js('__test.querySelectorAll(".learn-scope").length') == 2
         learn('parent')
         # Select a span inside the answer as a reader would. The trusted click on
         # the selected paragraph invokes the same mouseup handler as text selection.

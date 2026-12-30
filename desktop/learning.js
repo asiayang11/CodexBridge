@@ -271,6 +271,14 @@ function learningController({main,get,rpc,notify,execute}){
   };
 }
 
+// Explicit command for a custom focus, plus common standalone requests. Do not
+// reroute ordinary follow-ups that happen to mention an earlier summary.
+function requestsLearningSummary(text){
+  const value=text.trim();
+  return /^\/总结(?:\s|$)/.test(value)||
+    /^(?:请|麻烦)?(?:你)?(?:帮我|给我)?(?:总结|汇总|小结)(?:一下|下)?(?:当前|本次|这次|刚才|之前|我们|全部|所有|目前|所学|以上|本分支|这段|[。！!？?\s]*$)/.test(value);
+}
+
 function learningReader({main,get,rpc,notify}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve();
@@ -340,7 +348,8 @@ function learningReader({main,get,rpc,notify}){
     summary.disabled=!!fork||pending||!node.messages.some(m=>m.status==='done');
     for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
     get('[data-learn="send"]').disabled=(!fork&&pending)||!input.value.trim();
-    get('#learn-mode').textContent=fork?'新分支 · 继承至这条回答':pending?'回答中…':node.parent?'在当前分支继续':'在主线继续';
+    get('#learn-mode').textContent=fork?'新分支 · 继承至这条回答':pending?'回答中…':
+      requestsLearningSummary(input.value)?'总结当前会话和已完成的子分支':node.parent?'在当前分支继续':'在主线继续';
   }
   function composer(){
     const {fork,text}=draft(), input=get('#learn-question');
@@ -442,7 +451,7 @@ function learningReader({main,get,rpc,notify}){
       const question=get('#learn-question').value.trim();
       if(!question)return;
       request=fork?{...request,op:'learningFork',question,anchor:fork.anchor,quote:fork.quote}:
-        {...request,op:'learningAsk',question};
+        {...request,op:requestsLearningSummary(question)?'learningSummary':'learningAsk',question};
     }else if(learn==='summary')request={...request,op:'learningSummary'};
     else request={...request,op:'learningRetry',message:id};
     clearTimeout(timer);revision++;

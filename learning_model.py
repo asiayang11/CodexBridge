@@ -58,7 +58,8 @@ def answer_question(*, cwd, resolve_project, records, question, summary):
             raise ValueError("学习记录过长，分段整理未能缩短内容，请重试")
         history = reduced
     if summary:
-        return _call(cwd, _SUMMARY, history)
+        focus = "总结要求（只在上述记录内选取重点，不能扩大范围）"
+        return _call(cwd, _SUMMARY, "\n".join([history, focus, question]))
     body = history + "\n当前问题\n" + question
     # Compaction may take minutes. Resolve the registered root only at the point of use.
     project = resolve_project() if resolve_project else None
