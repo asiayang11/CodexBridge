@@ -38,9 +38,9 @@ def build(app, python, codex_bin):
     executable = contents / "MacOS/CodexBridge"
     executable.parent.mkdir(parents=True)
     info = dict(CFBundleExecutable=executable.name, CFBundleIdentifier=BUNDLE,
-                CFBundleName="协作空间", CFBundleDisplayName="协作空间",
+                CFBundleName="工作空间", CFBundleDisplayName="工作空间",
                 CFBundleDevelopmentRegion="zh-Hans", CFBundlePackageType="APPL",
-                CFBundleShortVersionString="0.8.0", CFBundleVersion="8",
+                CFBundleShortVersionString="0.9.0", CFBundleVersion="9",
                 LSUIElement=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in FILES:
@@ -87,7 +87,7 @@ def install(app=APP):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="为当前 macOS 用户安装或更新协作空间")
+    parser = argparse.ArgumentParser(description="为当前 macOS 用户安装或更新工作空间")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--launch", action="store_true", help="安装后启动")
     options.add_argument("--uninstall", action="store_true", help="将启动器移入废纸篓，保留空间和配置")
@@ -103,7 +103,7 @@ def main():
         return
     install()
     if args.launch:
-        subprocess.run(["/usr/bin/open", str(APP)], check=True)
+        subprocess.run(["/usr/bin/open", "-n", str(APP)], check=True)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """macOS launcher. App-owned debugging pipe + an isolated, top-frame-only board."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -131,7 +132,7 @@ class Launcher:
         reported = ""
         ready_count = 0
         show = True
-        reopen = SPACE_HOME / "reopen"
+        reopen = SPACE_HOME / "reopen-workspace"
         try:
             self.pipe.call("Browser.getVersion", timeout=18)
             while not self.pipe.closed.is_set():
@@ -158,18 +159,34 @@ class Launcher:
             self.api.close()
 
 
+@contextmanager
+def workspace_profile(base):
+    """Never take over an old collaboration window or share a live Electron profile."""
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (base / "workspace.lock").open("a") as lock, (base / "desktop.lock").open("a") as legacy:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            (base / "reopen-workspace").touch(mode=0o600, exist_ok=True)
+            yield None
+            return
+        try:
+            fcntl.flock(legacy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            profile = base / "Desktop"
+        except BlockingIOError:
+            # Pre-0.9 launchers cannot handle the new navigation or the learning RPCs.
+            profile = base / "Desktop-Workspace"
+        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+        yield profile
+
+
 def main():
     if not Path(HOST).is_file():
         sys.exit("未在 /Applications 找到 ChatGPT.app")
     if not shutil.which("codex"):
         sys.exit("找不到 Codex CLI，请用能运行 codex 的终端执行 python3 desktop.py")
-    profile = SPACE_HOME / "Desktop"
-    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (profile.parent / "desktop.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            (SPACE_HOME / "reopen").touch(mode=0o600,exist_ok=True)
+    with workspace_profile(SPACE_HOME) as profile:
+        if profile is None:
             print("已请求现有桌面窗口打开工作空间。")
             return
         print("正在启动独立 Codex 窗口。使用期间请保持启动器运行。", flush=True)

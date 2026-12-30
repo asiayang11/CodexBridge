@@ -1,4 +1,5 @@
 """Packaging checks with an isolated user app directory. Never launches an application."""
+import fcntl
 import plistlib
 import subprocess
 import tempfile
@@ -6,9 +7,24 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import install
+from desktop import workspace_profile
 
 
 class Packaging(unittest.TestCase):
+    def test_open_during_upgrade_does_not_take_over_a_live_profile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            with (base / "desktop.lock").open("a") as old:
+                fcntl.flock(old, fcntl.LOCK_EX)
+                with workspace_profile(base) as fresh:
+                    self.assertEqual(fresh, base / "Desktop-Workspace")
+                    with workspace_profile(base) as again:
+                        self.assertIsNone(again)
+                        self.assertTrue((base / "reopen-workspace").is_file())
+                        self.assertFalse((base / "reopen").exists())
+            with workspace_profile(base) as normal:
+                self.assertEqual(normal, base / "Desktop")
+
     def test_install_update_and_collision(self):
         with tempfile.TemporaryDirectory() as folder:
             app = Path(folder)/"我的应用"/"协作空间.app"
