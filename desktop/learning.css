@@ -1,0 +1,37 @@
+/* Reading is the primary surface. Keep questions, answers and child links together. */
+.learn-entry{padding:26px 0;overflow-wrap:anywhere}
+.learn-entry+.learn-entry{border-top:1px solid var(--hair)}
+.learn-entry h2{display:block;font-size:18px;line-height:1.55;font-weight:610;white-space:pre-wrap;margin-bottom:14px;user-select:text}
+.learn-answer{cursor:text;user-select:text;font-size:15px;line-height:1.8}
+.learn-answer p,.learn-answer div.learn-point{font-size:inherit;line-height:inherit;color:var(--ink);white-space:pre-wrap}
+.learn-answer>*+*{margin-top:10px}
+.learn-answer h3{font-size:16px;margin-top:18px}
+.learn-answer strong{font-weight:620}
+.learn-answer code,.learn-answer pre{font:13px/1.65 ui-monospace,Menlo,monospace}
+.learn-answer code{display:inline;padding:2px 5px}
+.learn-answer pre,.learn-table{overflow:auto;overscroll-behavior:contain}
+.learn-answer pre{padding:12px 15px;background:var(--sub);border-radius:10px}
+.learn-answer hr{border:none;border-top:1px solid var(--hair)}
+.learn-answer blockquote{border-left:3px solid var(--hair);padding-left:12px;margin-inline:0;color:var(--muted)}
+.learn-answer table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+.learn-answer th,.learn-answer td{padding:6px 10px;border:1px solid var(--hair);min-width:5em}
+.learn-answer th{background:var(--sub);font-weight:550}
+.learn-point{position:relative;padding-left:19px}
+.learn-point+.learn-point{margin-top:4px}
+.learn-point:before{content:"";position:absolute;left:5px;top:.76em;width:4px;height:4px;background:currentColor;border-radius:50%}
+.learn-error,.learn-scope{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.learn-scope{color:var(--accent);font-size:12px;justify-content:start;margin-bottom:5px}
+.learn-entry-tools{margin:10px 0 0 -7px;flex-wrap:wrap}
+.learn-entry-tools small{font-size:12px}
+.learn-children{display:grid;margin:6px 0 0 2px;border-left:2px solid var(--hair);padding-left:8px}
+.learn-children button{height:auto;text-align:left;justify-content:start;line-height:1.55;overflow-wrap:anywhere;padding:5px 8px}
+.learn-children svg{color:var(--muted)}
+.learn-tree {flex:1;overflow:auto;overscroll-behavior:contain;padding:4px 10px 24px}
+.learn-tree button{display:flex;width:100%;font-weight:430;justify-content:start;align-items:baseline;
+  padding:8px 9px 8px calc(11px + var(--level)*10px);text-align:left;gap:6px;line-height:1.55;margin-bottom:2px}
+.learn-tree [aria-current=true]{background:var(--tint);color:var(--accent);font-weight:580}
+.learn-tree button svg{align-self:center}
+.learn-node-title{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.learn-elbow{width:9px;height:10px;border-left:1px solid;border-bottom:1px solid;border-radius:0 0 0 4px;opacity:.45;flex-shrink:0}
+.learn-tree small{font-size:11px;flex-shrink:0}
+.learn-tree u{align-self:center;margin-left:auto;width:6px;height:6px}
