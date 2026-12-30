@@ -6,7 +6,7 @@ from pathlib import Path
 from threading import Lock
 
 from bridge import require, timestamp
-from learning_context import build_context, subtree_size
+from learning_context import build_context
 from learning_model import answer_question
 from learning_space import Notebooks, branch, example_space, new_space, turn
 
@@ -168,7 +168,7 @@ class Learning:
                     nodes, nid = book["nodes"], current["id"]
                     records = build_context(nodes, nid, summary)
                     require(not summary or records, "当前分支还没有可总结的已完成问答")
-                    scope = subtree_size(nodes, nid) - 1 if summary else 0
+                    scope = len({row["node"] for row in records if row["relation"] == "descendant"})
                     msg = turn(question, summary=summary, scope=scope)
                     current["messages"].append(msg)
                     book["updated"] = msg["created"]
@@ -187,10 +187,10 @@ class Learning:
     def _run(self, sid, nid, mid, lease, project, records, question, summary):
         with lease:
             try:
-                root = None if summary or not project else self._project(project)["root"]
+                resolve = None if summary or not project else lambda: self._project(project)["root"]
                 cwd = self.books.folder / "workdir" / sid
                 cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
-                text, model = self.answer(cwd=cwd, project=root, records=records,
+                text, model = self.answer(cwd=cwd, resolve_project=resolve, records=records,
                                           question=question, summary=summary)
                 result = dict(status="done", answer=_text(text, 120000), model=model)
             except (OSError, RuntimeError, ValueError) as exc:

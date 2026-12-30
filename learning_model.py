@@ -48,7 +48,7 @@ def _pieces(text):
     yield text
 
 
-def answer_question(*, cwd, project, records, question, summary):
+def answer_question(*, cwd, resolve_project, records, question, summary):
     """Reduce oversized histories without discarding distant exchanges or opening other branches."""
     history = "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records)
     while len(history) > _CONTEXT_LIMIT:
@@ -60,4 +60,6 @@ def answer_question(*, cwd, project, records, question, summary):
     if summary:
         return _call(cwd, _SUMMARY, history)
     body = history + "\n当前问题\n" + question
+    # Compaction may take minutes. Resolve the registered root only at the point of use.
+    project = resolve_project() if resolve_project else None
     return _call(project or cwd, _ASK, body, project=bool(project))

@@ -23,7 +23,8 @@ class LearningModel(unittest.TestCase):
         return json.dumps({"answer": "学习笔记"})
 
     def ask(self, project=None, summary=False, history="来源"):
-        return learning_model.answer_question(cwd=self.cwd, project=project, records=[{"answer": history}],
+        return learning_model.answer_question(cwd=self.cwd, resolve_project=(lambda: project) if project else None,
+                                              records=[{"answer": history}],
                                               question="继续", summary=summary)
 
     def test_project_is_used_only_for_explicitly_linked_questions(self):

@@ -52,7 +52,8 @@ function learningIndex(space){
   }
   for(let i=tree.length-1;i>0;i--){
     const {node}=tree[i];
-    counts.set(node.parent,(counts.get(node.parent)||0)+(counts.get(node.id)||0)+1);
+    const ready=node.messages.some(m=>m.kind==='ask'&&m.status==='done');
+    counts.set(node.parent,(counts.get(node.parent)||0)+(counts.get(node.id)||0)+Number(ready));
   }
   return {tree,counts,pending,anchors};
 }
@@ -311,6 +312,7 @@ function learningReader({main,get,rpc,notify}){
           for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
           space=next;index=latest;node=space.nodes[node.id];
           get('.learn-tree').innerHTML=learningOutline(index,node.id);
+          if(!changed)controls();
           if(changed){
             const view=get('#learn-scroll'), pos=view.scrollTop;
             get('#learn-log').innerHTML=transcript();
@@ -333,6 +335,8 @@ function learningReader({main,get,rpc,notify}){
     const {fork}=draft(), pending=index.pending.has(node.id);
     const input=get('#learn-question');
     const summary=get('[data-learn="summary"]');
+    const count=index.counts.get(node.id)||0;
+    summary.innerHTML=icon('spark')+(count?'总结 · 含 '+count+' 个分支':'总结');
     summary.disabled=!!fork||pending||!node.messages.some(m=>m.status==='done');
     for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
     get('[data-learn="send"]').disabled=(!fork&&pending)||!input.value.trim();
@@ -361,7 +365,6 @@ function learningReader({main,get,rpc,notify}){
     clearTimeout(saveTimer);
     live=true;revision++;selection=null;
     space=data;node=data.nodes[current];index=learningIndex(data);
-    const count=index.counts.get(node.id)||0;
     const parent=space.nodes[node.parent],title=parent?node.title:space.name;
     main.innerHTML=`<div class="learn-room">
       <aside class="learn-aside">
@@ -379,7 +382,7 @@ function learningReader({main,get,rpc,notify}){
           ${learnButton('toggle','分支树','branch','learn-toggle')}
           ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,parent.title):'<small>主线</small>'}
           <strong title="${esc(title)}">${esc(title)}</strong>
-          ${learnButton('summary',count?'总结 · 含 '+count+' 个分支':'总结','spark','light','','仅总结当前会话及全部子分支中已完成的问答')}
+          ${learnButton('summary','总结','spark','light','','仅总结当前会话及全部子分支中已完成的问答')}
         </div>
         <div id="learn-scroll" tabindex="0" aria-label="阅读区">
           <div class="learn-column">${source()}<div id="learn-log">${transcript()}</div></div>

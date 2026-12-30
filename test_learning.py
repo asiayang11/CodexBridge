@@ -24,6 +24,8 @@ class LearningAPI(unittest.TestCase):
         self.addCleanup(self.release.set)
 
     def answer(self, **data):
+        resolver = data.pop("resolve_project")
+        data["project"] = resolver() if resolver else None
         self.calls.append(data)
         if data["question"] == "阻塞" or data["summary"]:
             if not self.release.wait(5):
@@ -99,6 +101,16 @@ class LearningAPI(unittest.TestCase):
         self.wait(root)
         self.assertEqual([r["question"] for r in self.calls[-1]["records"]],
                          ["A", "B", "a1", "aa1", "之后才提问", "a2"])
+
+    def test_waiting_branch_is_not_reported_as_summarized(self):
+        root = self.new(question="A")
+        a = self.wait(root)
+        child = self.fork(root, a, "阻塞")
+        book = self.call("Summary", space=self.sid, node=root)
+        self.assertEqual(book["nodes"][root]["messages"][-1]["scope"], 0)
+        self.release.set()
+        self.wait(child)
+        self.wait(root)
 
     def test_single_flight_and_cancelled_process(self):
         node = self.new(question="阻塞")
