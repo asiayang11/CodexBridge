@@ -18,7 +18,7 @@ FILES = ("desktop.py", "desktop_api.py", "cdp_pipe.py", "bridge.py", "projects.p
          "prompts/coordinator.md", "prompts/refine.md", "desktop/dialog.js",
          "learning.py", "learning_context.py", "learning_space.py", "learning_model.py", "examples/onlineps.json",
          "planning.py", "planning_models.py", "desktop/planning.js", "desktop/activity.js",
-         "desktop/board.css", "desktop/inject.js", "desktop/board.js")
+         "desktop/learning.js", "desktop/learning.css", "desktop/board.css", "desktop/inject.js", "desktop/board.js")
 HOST = Path("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")
 
 

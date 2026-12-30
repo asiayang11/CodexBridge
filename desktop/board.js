@@ -45,7 +45,16 @@ function createBoard(root,rpc,close){
   const all=s=>Array.from(root.querySelectorAll(s));
   let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',busy=false,poll=0;
   let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
-  root.innerHTML='<div class="app"><header></header><main></main><div id="layer"></div><div id="notice" role="status"></div></div>';
+  let studying=false;
+  root.innerHTML=`<div class="app"><header>
+    <button data-act="home" class="crumb" title="返回当前应用的空间列表">${icon('layers',20)}<span>${esc(title)}</span></button>
+    <nav class="apps" aria-label="切换应用">
+      <button data-act="collaborate" aria-pressed="true">${icon('board')}项目协作</button>
+      <button data-act="learn" aria-pressed="false">${icon('branch')}分支学习</button>
+    </nav>
+    <div id="project-context"></div><i></i>${mini('exit','返回 Codex','close')}
+    </header><main></main><main id="learn-main" hidden></main>
+    <div id="layer"></div><div id="notice" role="status"></div></div>`;
   const main=get('main'),layer=get('#layer'),toast=get('#notice');
   function switchPanel(name){
     screen=name;
@@ -66,8 +75,29 @@ function createBoard(root,rpc,close){
     toast.className=danger?'bad':'ok';
     noticeTimer=setTimeout(()=>toast.className='',danger?7000:3000);
   }
+  const studyMain=get('#learn-main');
+  const study=learningController({main:studyMain,get,rpc,notify,execute});
   function header(extra=''){
-    get('header').innerHTML=`<button data-act="home" class="crumb">${icon('layers',20)}${esc(title)}</button>${extra?icon('right',14)+extra:''}<i></i>${mini('exit','返回 Codex','close')}`;
+    get('#project-context').innerHTML=extra?icon('right',14)+extra:'';
+  }
+  async function application(learn){
+    if(learn===studying||layer.childElementCount)return;
+    if(studying)study.pause();
+    studying=learn;
+    epoch++;
+    main.hidden=learn;
+    studyMain.hidden=!learn;
+    get('#project-context').hidden=learn;
+    get('[data-act=learn]').setAttribute('aria-pressed',String(learn));
+    get('[data-act=collaborate]').setAttribute('aria-pressed',String(!learn));
+    if(learn)return study.show();
+    if(!main.childElementCount)return home();
+    if(screen==='home')return home();
+    // Keep the project DOM intact, including unsent prompts and configuration edits.
+    if(space&&screen!=='config'){
+      load(await rpc({op:'list',space:space.id}));
+      render();
+    }
   }
   function dismiss(){layer.replaceChildren();main.inert=false;focusId='';}
   function modal(label,body,drawer=false){
@@ -181,13 +211,14 @@ function createBoard(root,rpc,close){
       <div class="actions">${spaces.length?btn('home','取消','','light'):''}${btn('save-space',existing?'保存修改':'创建空间',existing?'check':'plus','primary','',true)}</div>
       </aside></div></div>`;
     get('#space-name').focus();
-    await fetchProjects();
+    fetchProjects();
   }
   async function fetchProjects(){
+    const requested=lastCatalog;
     try{
       const reply=await rpc({op:'catalog'});
+      if(screen!=='config'||requested!==lastCatalog)return;
       catalog=reply.catalog;
-      if(screen!=='config')return;
       get('#total').textContent=catalog.length;
       get('#library').innerHTML=catalog.map((p,i)=>`<div class="project" data-p="${i}">
         <div class="row"><label class="check"><input type="checkbox" data-project="${i}"><span class="folder">${icon('folder',19)}</span>
@@ -195,7 +226,7 @@ function createBoard(root,rpc,close){
         ${p.roots.length>1?`<button data-act="expand" data-id="${i}" class="link">${p.roots.length} 个目录 ${icon('down',14)}</button>`:''}</div>
         ${p.roots.length>1?`<div class="roots" hidden>${p.roots.map((r,j)=>`<label class="check"><input type="checkbox" data-root="${i}" data-n="${j}"><span>${esc(r)}</span></label>`).join('')}</div>`:''}</div>`).join('')+'<div id="no-project" class="empty" hidden>没有匹配的项目</div>';
       filterCatalog();updateSelection();
-    } catch(err){get('#library').innerHTML=`<div class="empty">${esc(err.message)}<br>${btn('reload-catalog','重新获取','refresh','light')}</div>`;}
+    } catch(err){if(screen==='config'&&requested===lastCatalog)get('#library').innerHTML=`<div class="empty">${esc(err.message)}<br>${btn('reload-catalog','重新获取','refresh','light')}</div>`;}
   }
   function filterCatalog(){
     const q=get('#find-project').value.toLowerCase().trim();
@@ -641,9 +672,9 @@ function createBoard(root,rpc,close){
     notify(['autoplan','plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
   }
   async function update(force=false){
-    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
+    if(!active||studying||!space||!['board','projects','closed','chat'].includes(screen))return;
     if(!busy)await talk.poll();
-    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
+    if(!active||studying||!space||!['board','projects','closed','chat'].includes(screen))return;
     if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
@@ -676,7 +707,9 @@ function createBoard(root,rpc,close){
       switch(act){
         case 'models':return modelSettings();
         case 'save-models':return saveModels();
-        case 'home':return home();
+        case 'learn':return application(true);
+        case 'collaborate':return application(false);
+        case 'home':return studying?study.home():home();
         case 'new-space':return configure();
         case 'config':return configure(spaces.find(s=>s.id===id));
         case 'reload-catalog':return fetchProjects();
@@ -744,14 +777,16 @@ function createBoard(root,rpc,close){
   return {
     show(){
       active=true;clearInterval(poll);
-      if(!main.childElementCount)execute(home);
+      if(studying)execute(study.show);
+      else if(!main.childElementCount)execute(home);
       else if(!layer.childElementCount&&screen==='home')execute(home);
       else if(!layer.childElementCount)update().catch(e=>notify(e.message,true));
       poll=setInterval(()=>update().catch(e=>notify(e.message,true)),2500);
     },
-    pause(){active=false;clearInterval(poll);},
+    pause(){active=false;clearInterval(poll);if(studying)study.pause();},
     escape(){
       if(busy)return;
+      if(studying&&study.escape())return;
       if(!layer.childElementCount)return close();
       if(get('[data-act=back]')&&focusId&&features[focusId])return detail(focusId);
       dismiss();

@@ -14,7 +14,7 @@ from desktop_api import Dashboard, SPACE_HOME
 from project_catalog import list_projects
 
 HERE = Path(__file__).resolve().parent
-LABEL = "协作空间"
+LABEL = "工作空间"
 HOST = "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"
 
 
@@ -28,8 +28,8 @@ def assets():
     folder = HERE / "desktop"
     # Only static resources bundled with this repository become script source.
     return ("(()=>{\nconst title=" + json.dumps(LABEL) + ",css=" +
-            json.dumps((folder / "board.css").read_text()) + ";\n" +
-            "\n".join((folder / f).read_text() for f in ("activity.js", "dialog.js", "planning.js", "board.js", "inject.js")) + "\n})()")
+            json.dumps("\n".join((folder / f).read_text() for f in ("board.css", "learning.css"))) + ";\n" +
+            "\n".join((folder / f).read_text() for f in ("activity.js", "dialog.js", "planning.js", "learning.js", "board.js", "inject.js")) + "\n})()")
 
 
 class Launcher:
@@ -170,7 +170,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             (SPACE_HOME / "reopen").touch(mode=0o600,exist_ok=True)
-            print("已请求现有桌面窗口打开协作空间。")
+            print("已请求现有桌面窗口打开工作空间。")
             return
         print("正在启动独立 Codex 窗口。使用期间请保持启动器运行。", flush=True)
         app = Launcher(profile, Dashboard(catalog=list_projects))
