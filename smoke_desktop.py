@@ -205,6 +205,77 @@ def exercise(app):
         time.sleep(.85)
         click('#codexbridge-spaces')
         wait(lambda:js(locate('[data-project]')+'!=null'))
+        def learn(action):
+            click('[data-learn=' + action + ']')
+
+        def present(selector):
+            wait(lambda: js(locate(selector) + '!=null'))
+
+        assert js('document.getElementById("codexbridge-spaces").title') == '工作空间'
+        click('learn')
+        learn('example')
+        present('.learn-answer')
+        assert js('__test.querySelectorAll(".learn-tree button").length') == 10
+        assert js('__test.querySelectorAll("#learn-log article").length') == 4
+        shot('onlineps')
+        learn('questions')
+        learn('locate')
+        assert "FID" in js(locate('.learn-bar strong') + '.textContent')
+        learn('summary')
+        present('.learn-entry:last-child .learn-answer')
+        assert "2 个子分支" in js(locate('.learn-scope') + '.textContent')
+        learn('parent')
+        # Select a span inside the answer as a reader would. The trusted click on
+        # the selected paragraph invokes the same mouseup handler as text selection.
+        js("""(()=>{const p=__test.querySelector('.learn-answer p');
+            p.addEventListener('mouseup',()=>{const r=document.createRange();
+            r.selectNodeContents(p);const sel=p.ownerDocument.getSelection();
+            sel.removeAllRanges();sel.addRange(r);},{once:true})})()""")
+        click('.learn-answer p')
+        present('#learn-selection [data-learn=fork]')
+        click('#learn-selection [data-learn=fork]')
+        assert 'OnlinePS' in js(locate('.learn-quote')+'.textContent')
+        learn('cancel-fork')
+        click('#learn-question','先留在主线的草稿')
+        learn('fork')
+        click('#learn-question','这个例子中的视频 ID 代表什么？')
+        js(locate('#learn-scroll') + '.scrollTop=92')
+        saved = js(locate('#learn-scroll') + '.scrollTop')
+        assert saved > 0
+        learn('send')
+        present('.learn-answer')
+        learn('fork')
+        click('#learn-question','再举一个例子')
+        learn('send')
+        present('.learn-answer')
+        shot('deep-branch')
+        learn('parent')
+        learn('parent')
+        assert abs(js(locate('#learn-scroll') + '.scrollTop')-saved) <= 1
+        assert js(locate('#learn-question') + '.value') == '先留在主线的草稿'
+        assert js('__test.querySelectorAll("#learn-log article").length') == 4
+        click('collaborate')
+        click('learn')
+        present('#learn-question')
+        assert js(locate('#learn-question') + '.value') == '先留在主线的草稿'
+        click('home')
+        learn('new')
+        click('#learn-name','全新空项目测试')
+        click('#learn-first','项目里有什么？')
+        learn('project')
+        choose('#learn-project',js(locate('#learn-project')+'.options[__test.querySelector("#learn-project").options.length-1].value'))
+        learn('create')
+        present('.learn-answer')
+        assert "空项目" in js(locate('.learn-answer') + '.textContent')
+        assert not js(locate('.learn-answer img') + '!=null')
+        click('home')
+        learn('archive')
+        learn('archived')
+        learn('restore')
+        click('collaborate')
+        print('PASS · learning tabs / selection / nested forks / return / drafts / summary / new empty project / archive',flush=True)
+        if os.getenv("BRIDGE_LEARNING_ONLY"):
+            return
         click('#space-name','跨项目集成演练')
         click('[data-project="0"]')
         click('[data-project="1"]')
@@ -517,7 +588,22 @@ def run():
     with tempfile.TemporaryDirectory(prefix="bridge-test-") as tmp:
         base = Path(tmp).resolve()
         catalog = fixtures(base)
+        empty = base / "onlineps-empty"
+        empty.mkdir()
+        catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
+
+        def learner(*, cwd, project, records, question, summary):
+            if project:
+                assert Path(project) == empty and not list(empty.iterdir())
+                return "空项目 <img src=x>", "test"
+            if summary:
+                assert len(records) == 5 and all("serving" not in r["answer"] for r in records)
+                return "FID 标识特征，向量会随训练更新。", "test"
+            assert records and "OnlinePS" in records[0]["answer"]
+            return "这里的 **视频 ID** 标识这条视频。", "test"
+
         api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation, planner=planner,
+                        learner=learner,
                         models=lambda: dict(default="gpt-6.3-astra", defaultEffort="low", options=[
                             dict(id="gpt-6.3-astra", label="GPT-6.3-Astra", efforts=["low","medium","high"], defaultEffort="low"),
                             dict(id="gpt-6-luna", label="GPT-6-Luna", efforts=["low","medium"], defaultEffort="medium")]))
