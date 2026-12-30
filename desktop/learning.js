@@ -70,7 +70,21 @@ function learningOutline(index,current){
   }).join('');
 }
 
-function learningEntry(m,index){
+function learningChild(n,expanded){
+  const questions=n.messages.filter(m=>m.kind==='ask');
+  const open=expanded.has(n.id);
+  return `<div class="learn-child">
+    ${learnButton('node',n.title,'right','',n.id,questions[0]?.question)}
+    ${questions.length>1?`<button type="button" data-learn="questions" data-id="${esc(n.id)}" aria-expanded="${open}">
+      ${questions.length} 个问题 ${icon('down',13)}</button>
+      <div class="learn-questions" ${open?'':'hidden'}>${questions.map((q,i)=>
+        `<button type="button" data-learn="locate" data-id="${esc(n.id)}" data-message-id="${esc(q.id)}">
+          <small>${i+1}</small><span>${esc(q.question)}</span></button>`).join('')}
+      </div>`:''}
+  </div>`;
+}
+
+function learningEntry(m,index,expanded){
   const summary=m.kind==='summary', children=index.anchors.get(m.id)||[];
   let content;
   if(m.status==='pending'){
@@ -84,7 +98,7 @@ function learningEntry(m,index){
         ${learnButton('fork','分支追问','branch','link',m.id,'可先选中回答中的一段文字')}
         ${m.model?`<small>${esc(m.model)}</small>`:''}
       </div>
-      ${children.length?`<div class="learn-children">${children.map(n=>learnButton('node',n.title,'right','',n.id,n.messages[0]?.question)).join('')}</div>`:''}`;
+      ${children.length?`<div class="learn-children">${children.map(n=>learningChild(n,expanded)).join('')}</div>`:''}`;
   }
   return `<article class="learn-entry" data-message="${esc(m.id)}">
     ${summary?`<small class="learn-scope">${icon('spark',14)}分支总结 · ${m.scope?'包含 '+esc(m.scope)+' 个子分支':'仅当前会话'}</small>`:''}
@@ -214,7 +228,7 @@ function learningController({main,get,rpc,notify,execute}){
       }
       case 'open':return enter({op:'learningGet',space:id});
       case 'example':return enter({op:'learningExample'});
-      default:if(mode==='reading')return reader.action(learn,id);
+      default:if(mode==='reading')return reader.action(learn,id,button);
     }
   }
   main.addEventListener('input',({target:t})=>{
@@ -260,7 +274,7 @@ function learningReader({main,get,rpc,notify}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve();
   // Keep the main question intact while drafting a side question, even across tab switches.
-  const drafts=new Map();
+  const drafts=new Map(), expanded=new Set();
   function draft(){
     if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null});
     return drafts.get(node.id);
@@ -313,7 +327,7 @@ function learningReader({main,get,rpc,notify}){
   function transcript(){
     if(!node.messages.length)return `<div class="learn-start"><h2>${esc(space.name)}</h2>
       <p>在下方写下第一个问题。收到回答后，点「分支追问」就能另开会话，保留这里的阅读位置。</p></div>`;
-    return node.messages.map(m=>learningEntry(m,index)).join('');
+    return node.messages.map(m=>learningEntry(m,index,expanded)).join('');
   }
   function controls(){
     const {fork}=draft(), pending=index.pending.has(node.id);
@@ -365,7 +379,7 @@ function learningReader({main,get,rpc,notify}){
           ${learnButton('toggle','分支树','branch','learn-toggle')}
           ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,parent.title):'<small>主线</small>'}
           <strong title="${esc(title)}">${esc(title)}</strong>
-          ${learnButton('summary',count?'总结 · 含 '+count+' 个分支':'总结','spark','light','','只总结本会话及截至此刻的全部子分支')}
+          ${learnButton('summary',count?'总结 · 含 '+count+' 个分支':'总结','spark','light','','仅总结当前会话及全部子分支中已完成的问答')}
         </div>
         <div id="learn-scroll" tabindex="0" aria-label="阅读区">
           <div class="learn-column">${source()}<div id="learn-log">${transcript()}</div></div>
@@ -481,11 +495,18 @@ function learningReader({main,get,rpc,notify}){
   });
   return {
     open,pause,
-    action(learn,id){
+    action(learn,id,button){
       if(!live)return;
       switch(learn){
         case 'toggle':return toggle();
         case 'node':return navigate(id);
+        case 'locate':return navigate(id,button.dataset.messageId);
+        case 'questions':{
+          if(expanded.has(id))expanded.delete(id);else expanded.add(id);
+          button.setAttribute('aria-expanded',String(expanded.has(id)));
+          button.nextElementSibling.hidden=!expanded.has(id);
+          return;
+        }
         case 'parent':return navigate(node.parent);
         case 'source':return navigate(node.parent,node.anchor);
         case 'fork':return startFork(id);

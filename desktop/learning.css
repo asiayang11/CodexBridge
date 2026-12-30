@@ -26,6 +26,13 @@
 .learn-children{display:grid;margin:6px 0 0 2px;border-left:2px solid var(--hair);padding-left:8px}
 .learn-children button{height:auto;text-align:left;justify-content:start;line-height:1.55;overflow-wrap:anywhere;padding:5px 8px}
 .learn-children svg{color:var(--muted)}
+.learn-child{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.learn-child [data-learn=questions]{font-size:12px;color:var(--muted);white-space:nowrap;padding:5px;gap:4px}
+.learn-child [aria-expanded=true] svg{transform:rotate(180deg)}
+.learn-questions{grid-column:1/-1;margin-left:30px}
+.learn-questions button{width:100%;font-weight:400;align-items:baseline}
+.learn-questions span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.learn-questions small{width:14px;flex:none}
 .learn-tree {flex:1;overflow:auto;overscroll-behavior:contain;padding:4px 10px 24px}
 .learn-tree button{display:flex;width:100%;font-weight:430;justify-content:start;align-items:baseline;
   padding:8px 9px 8px calc(11px + var(--level)*10px);text-align:left;gap:6px;line-height:1.55;margin-bottom:2px}
