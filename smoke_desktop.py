@@ -72,6 +72,11 @@ def conversation(**args):
     return json.dumps(data, ensure_ascii=False)
 
 
+SERVICE_NOTE = "搜索结果由服务端组装，页面负责展示。"
+REVISED_NOTE = SERVICE_NOTE + "请核对 items 字段的空值语义。"
+REVISED_ROLE = "提供搜索接口并组装 items 字段，当前无结果时返回空值。"
+
+
 def planner(stage, payload, *, cwd, model, effort):
     web, api = "@web-console", "@service"
     profiles = {web: ("展示搜索结果", "search.js:1"), api: ("提供搜索接口", "search.py:1"),
@@ -79,6 +84,11 @@ def planner(stage, payload, *, cwd, model, effort):
     target = payload.get("target")
     if stage == "profile":
         role, path = profiles[target]
+        if payload.get("manualNote"):
+            assert target == api and Path(cwd).name == "service"
+            assert payload["manualNote"] == REVISED_NOTE
+            assert payload["previous"]["role"] == role
+            role = REVISED_ROLE
         return dict(role=role, interfaces=["GET /search"] if target != "@docs" else [], evidence=[path])
     if stage == "select":
         return dict(candidates=[dict(target=k, reason=profiles[k][0]) for k in (api, web)], questions=[])
@@ -402,6 +412,16 @@ def exercise(app):
         wait(lambda:js(locate('.lanes')+'!=null'))
         # No manual task selection. A consumer can block the contract until the user clarifies it.
         sid2 = js(locate('#switch')+'.value')
+        # A user can start the first read-only capability scan without creating a card.
+        click('projects')
+        click('[data-act=capability][data-id="@docs"]')
+        assert "开始分析" in js(locate('[data-act=analyze-capability]')+'.innerText')
+        click('analyze-capability')
+        wait(lambda: js(locate('.capability-detail[data-state=idle] .cap-result')
+                        + '?.textContent.includes("维护发布说明")'))
+        assert not app.api.handle(dict(op="list", space=sid2))["features"]
+        key('Escape','Escape',27)
+        click('tasks')
         click('new')
         click('#description','搜索无匹配结果时显示空状态')
         assert not js(locate('.task-line')+'!=null')
@@ -433,6 +453,43 @@ def exercise(app):
         click('dismiss')
         click('projects')
         wait(lambda:js('globalThis.__test.querySelectorAll(".project-capability").length===3'))
+        # A note can be saved without a model call, then revised and used to regenerate one profile.
+        service = '.project-capability[data-target="@service"]'
+        open_service = '[data-act=capability][data-id="@service"]'
+        assert "提供搜索接口" in js(locate(service + ' .cap-role') + '.innerText')
+        click(open_service)
+        detail = js(locate('.capability-detail') + '.textContent')
+        assert "GET /search" in detail and "search.py:1" in detail
+        click('#capability-note', SERVICE_NOTE)
+        click('save-capability')
+        wait(lambda: js(locate(service + ' .cap-note') + '?.textContent.includes(' + json.dumps(SERVICE_NOTE) + ')'))
+        view = app.api.handle(dict(op="list", space=sid2))
+        state = view["capabilityState"]["@service"]
+        assert state["status"] == "idle" and state["note"] == SERVICE_NOTE
+        assert state["needsRefresh"]
+        original = {c["target"]: c for c in view["capabilities"]}
+        assert original["@service"]["role"] == "提供搜索接口"
+        key('Escape','Escape',27)
+        wait(lambda: js(locate('.capability-detail') + '==null'))
+        click(open_service)
+        assert js(locate('#capability-note') + '.value') == SERVICE_NOTE
+        click('clear-capability')
+        assert not js(locate('#capability-note') + '.value')
+        click('#capability-note', REVISED_NOTE)
+        click('analyze-capability')
+        wait(lambda: js(locate('.capability-detail[data-state=idle] .cap-result')
+                        + '?.textContent.includes(' + json.dumps(REVISED_ROLE) + ')'))
+        assert js(locate('#capability-note') + '.value') == REVISED_NOTE
+        shot('capability-detail')
+        key('Escape','Escape',27)
+        wait(lambda: js(locate('.capability-detail') + '==null'))
+        assert REVISED_ROLE in js(locate(service + ' .cap-role') + '.innerText')
+        assert REVISED_NOTE in js(locate(service + ' .cap-note') + '.textContent')
+        view = app.api.handle(dict(op="list", space=sid2))
+        state = view["capabilityState"]["@service"]
+        assert state["note"] == REVISED_NOTE and not state["needsRefresh"]
+        assert {c["target"]: c for c in view["capabilities"] if c["target"] != "@service"} == {
+            k: v for k, v in original.items() if k != "@service"}
         shot('capabilities')
         click('home')
         wait(lambda:js('globalThis.__test.querySelectorAll(".tile").length===2'))
@@ -447,7 +504,7 @@ def exercise(app):
         click('exit')
         wait(lambda:js('!document.querySelector("#codexbridge-view")?.getClientRects().length'))
         assert js('!document.querySelector("#codexbridge-view")?.getClientRects().length && !document.querySelector("[data-cb-inert]")')
-        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / close / reassign / replan / autoplan / resolve contract / confirm only / restore",flush=True)
+        print("PASS · native entry / two spaces / overlap / dispatch / revise / acceptance / chat / write gate / refine / close / reassign / replan / autoplan / resolve contract / confirm only / capability notes and regeneration / restore",flush=True)
     except Exception:
         print('diagnostics',js("""[!!document.querySelector('#codexbridge-view'),__test.querySelector('h1')?.innerText,
             __test.querySelector('.top')?.innerText,__test.querySelector('#notice')?.innerText,

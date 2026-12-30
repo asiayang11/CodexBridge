@@ -65,6 +65,10 @@ def all_features(base, data, *, spaces=False):
     boards = data if spaces else read_state(base, spaces=True)
     yield from legacy.items()
     for board in boards.values():
+        # Standalone capability analysis occupies a root without creating a demand or thread.
+        for key, info in board.get("capabilityInfo", {}).items():
+            if info.get("job"):
+                yield board["name"] + " · " + key + " 能力分析", dict(tasks={}, planning=info["job"])
         for fid, item in board["features"].items():
             name = board["name"] + " · " + fid
             yield name, item
@@ -100,7 +104,7 @@ def require_free(roots, occupied):
     roots = set(roots)
     for other_id, other in occupied:
         if researching(other) and roots.intersection(other["planning"]["roots"]):
-            raise ValueError(f"仓库占用中 {other_id} 正在自主规划")
+            raise ValueError(f"仓库占用中 {other_id} 正在只读分析")
         for name, item in other["tasks"].items():
             if item["state"] in BUSY and roots.intersection(item["roots"]):
                 raise ValueError(f"仓库占用中 {other_id} {name}")

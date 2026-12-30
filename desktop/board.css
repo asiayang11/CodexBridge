@@ -289,9 +289,41 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}
 .auto-intro strong,.auto-intro strong svg{color:var(--accent)}
 .auto-intro small,.plan-heading small{font-size:12px;overflow-wrap:anywhere}
 .auto-intro .row,.plan-heading .row{flex-wrap:wrap}
-.project-capability{display:grid;gap:6px;margin-top:8px;white-space:normal}
-.project-capability summary{font-size:12px}
-.project-capability .activity-part{margin-top:8px}
+
+/* One capability card per repository. Keep manual context separate from source findings. */
+.project-grid{grid-template-columns:repeat(auto-fill,minmax(min(312px,100%),1fr))}
+.project-grid .project-capability{display:flex;flex-direction:column;gap:10px;margin:0;padding:17px 18px 10px;white-space:normal}
+.project-capability h2 svg,.cap-result h3 svg{color:var(--accent)}
+.project-capability em,.cap-result em{flex:none}
+em.cap-ok{color:var(--green);background:color-mix(in srgb,var(--green) 9%,transparent)}
+em.cap-empty{color:var(--muted);background:var(--sub)}
+em.cap-old{color:var(--gold);background:color-mix(in srgb,var(--gold) 9%,transparent)}
+.project-capability small{margin:0;word-break:normal;overflow-wrap:anywhere}
+.cap-target,.cap-interfaces{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cap-summary{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;flex:1;align-content:start;padding:4px 0}
+.cap-summary h4{margin:0;color:var(--muted)}
+.cap-summary .cap-role{-webkit-line-clamp:4}
+.cap-interfaces code{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--sub)}
+.cap-note{border-left:2px solid var(--accent);padding-left:9px;margin-top:4px}
+.cap-note h4{color:var(--accent);margin-bottom:3px}
+.cap-footer{border-top:1px solid var(--hair);padding-top:7px}
+.cap-footer .link{flex-direction:row-reverse;padding-right:0}
+.capability-detail{overflow-wrap:anywhere;user-select:text}
+.capability-detail small{font-size:12px}
+.cap-location,.cap-result,.cap-editor,.cap-help{display:grid;gap:6px}
+.cap-result{gap:9px;border-block:1px solid var(--hair);padding:16px 0}
+.cap-result h3{display:flex;align-items:center;gap:7px}
+.cap-result p.copy{line-height:1.7}
+.cap-result details{background:var(--sub);padding:10px 12px;border-radius:9px}
+.cap-result summary{color:var(--ink);font-weight:520}
+.cap-result ul{margin:6px 0 0;list-style:none;padding:0;max-height:168px;overflow:auto}
+.cap-result li{white-space:pre-wrap;padding:5px 0;font-size:13px}
+.cap-result li+li{border-top:1px solid var(--hair)}
+.cap-evidence li{font:12px/1.65 ui-monospace,monospace}
+.cap-editor label{font-weight:580}
+.cap-editor textarea:read-only{background:var(--sub)}
+.cap-help{padding:10px 12px;background:var(--sub);border-radius:9px}
+
 [data-planning]{display:grid;gap:16px}
 [data-planning=ready] .plan-heading em,.plan-check em:not(.red){color:var(--green);background:color-mix(in srgb,var(--green) 9%,transparent)}
 .plan-questions{display:grid;gap:5px}

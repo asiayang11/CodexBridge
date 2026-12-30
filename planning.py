@@ -14,18 +14,25 @@ import planning_models
 import projects
 
 
+def _interrupted(job):
+    try:
+        os.kill(job["pid"], 0)
+    except PermissionError:
+        pass
+    except ProcessLookupError:
+        return True
+    return False
+
+
 def _recover_interrupted(boards):
     for space in boards.values():
+        for info in space.get("capabilityInfo", {}).values():
+            if info.get("job") and _interrupted(info["job"]):
+                info.pop("job")
+                info["error"] = "上次分析中断，已保留原结论和补充说明。请重试。"
         for f in space["features"].values():
-            if not bridge.researching(f):
-                continue
-            p = f["planning"]
-            try:
-                os.kill(p["pid"], 0)
-            except PermissionError:
-                continue
-            except ProcessLookupError:
-                _finish(p, ["上次只读规划意外中断，未自动重发。请重新规划。"])
+            if bridge.researching(f) and _interrupted(f["planning"]):
+                _finish(f["planning"], ["上次只读规划意外中断，未自动重发。请重新规划。"])
 
 
 def _finish(p, questions):
@@ -80,6 +87,89 @@ class Planner:
             with bridge.transaction(board.base, spaces=True) as boards:
                 _recover_interrupted(boards)
 
+    def capability(self, req, *, analyze):
+        """Notes are local, model-free edits. A new analysis is always an explicit separate action."""
+        if analyze:
+            require(req.pop("confirm", None) is True, "请确认只读分析此仓库")
+        require(req.keys() == {"space", "target", "rev", "note"}, "能力补充参数无效")
+        sid, key = api._text(req, "space"), api._text(req, "target")
+        note = api._text(req, "note", optional=True)
+        require(len(note) <= 4000 and not re.search(r"[\ud800-\udfff]", note), "补充说明限 4000 字，请检查输入")
+        board = self.board
+        catalog = api._catalog(board._catalog) if analyze else None
+        with board._writes:
+            require(not board._closed, "看板已关闭")
+            with bridge.transaction(board.base, spaces=True) as boards:
+                space = api._space(boards, sid)
+                row = next((r for r in space["routes"] if r["target"] == key and len(r["roots"]) == 1), None)
+                require(row, "请选择本空间内的单个仓库")
+                old = next((c for c in space.get("capabilities", []) if c["target"] == key), None)
+                state = api._capability_state(sid, space, row, old)
+                require(req["rev"] == state["rev"], "能力或补充说明已更新，请重新打开后核对")
+                require(state["status"] != "running", "该仓库正在分析，请稍后再操作")
+                info = space.setdefault("capabilityInfo", {}).setdefault(key, {})
+                if note != state["note"]:
+                    info.update(note=note, noteUpdated=bridge.timestamp())
+                if analyze:
+                    _, roots = api._router(space, catalog)(key)
+                    bridge.require_free(roots, bridge.all_features(board.base, boards, spaces=True))
+                    model, effort = api._selection(api._settings(space), "plan")
+                    job = dict(status="running", token=uuid.uuid4().hex, roots=roots, pid=os.getpid(),
+                               model=dict(requested=model, requestedEffort=effort, actual=""))
+                    info.update(job=job, error="")
+                view = api._view(sid, space)
+            if analyze:
+                board._pool.submit(self._regenerate, sid, row, old, note, job)
+            return view
+
+    def _regenerate(self, sid, row, old, note, job):
+        key = row["target"]
+        try:
+            result = self.profile(row, old, note, [], job["model"])
+            current = api._catalog(self.board._catalog)
+            require(row["roots"][0] in current.get(row["id"], {}).get("roots", []), "Codex 项目目录已变化")
+            error = ""
+        except Exception as exc:
+            error = str(exc)[:600] or type(exc).__name__
+        with bridge.transaction(self.board.base, spaces=True) as boards:
+            space = boards[sid]
+            info = space.get("capabilityInfo", {}).get(key, {})
+            if info.get("job", {}).get("token") != job["token"]:
+                return
+            info.pop("job")
+            info["error"] = error
+            if not error:
+                # Merge with the latest records so simultaneous scans of other roots cannot be lost.
+                cache = {c["target"]: c for c in space.get("capabilities", [])}
+                cache[key] = result
+                space["capabilities"] = list(cache.values())
+
+    def infer(self, stage, payload, model, cwd):
+        params = dict(model=model["requested"], effort=model["requestedEffort"], cwd=cwd)
+        receipt = dict(requested=params["model"], requestedEffort=params["effort"], actual="")
+        if self.ask:
+            raw = self.ask(stage, deepcopy(payload), **params)
+            return planning_models.validate(stage, raw), receipt
+        result = planning_models.ask(stage, payload, **params, on_model=lambda x: receipt.update(actual=x),
+                                     on_effort=lambda x: receipt.update(effort=x))
+        return result, receipt
+
+    def profile(self, row, old, note, background, model, expected=None):
+        """Both automatic and manual refreshes use the same evidence and version checks."""
+        key, roots = row["target"], row["roots"]
+        projects.validate(key, roots, route_fn=lambda k: (k, roots))
+        before = projects.snapshot(roots, read_only=True)
+        require(expected is None or expected == before, f"{key} 工作区变化，请重新规划")
+        previous = None
+        if _matches(old, row, before[0]):
+            previous = {k: old[k] for k in ("role", "interfaces", "evidence")}
+        payload = dict(target=key, label=row["label"], background=background, previous=previous, manualNote=note)
+        info, receipt = self.infer("profile", payload, model, roots[0])
+        require(before == projects.snapshot(roots, read_only=True), f"{key} 分析期间工作区变化，请重试")
+        require(info["role"] and _evidence(roots[0], info["evidence"]), "缺少可核实的本仓职责或代码依据")
+        return dict(info, target=key, roots=roots, id=row["id"], stamp=before[0], updated=bridge.timestamp(),
+                    model=receipt, noteRev=api._note_revision(note))
+
     def start(self, req):
         sid = api._text(req, "space")
         req.pop("space")
@@ -102,10 +192,14 @@ class Planner:
                          model=dict(requested=model, requestedEffort=effort, actual=""),
                          candidates=[], findings=[], contracts=[], checks=[], questions=[])
                 card["planning"] = p
-                run = _Run(self, sid, fid, card, routes, space.get("capabilities", []))
+                run = _Run(self, sid, fid, card, routes, space)
                 view = dict(api._view(sid, space), fid=fid)
             self.pool.submit(run.execute)
             return view
+
+
+def _matches(c, row, stamp):
+    return c and c["stamp"] == stamp and c["roots"] == row["roots"] and c["id"] == row["id"]
 
 
 def _compact(c):
@@ -153,7 +247,7 @@ def _validate_merge(result, findings):
 
 
 class _Run:
-    def __init__(self, planner, sid, fid, card, routes, cache):
+    def __init__(self, planner, sid, fid, card, routes, space):
         self.planner, self.sid, self.fid = planner, sid, fid
         self.board = planner.board
         self.routes = routes
@@ -161,7 +255,11 @@ class _Run:
         self.token = self.p["token"]
         self.requirement = {k: card.get(k, "") for k in ("title", "description", "criteria")}
         self.requirement["note"] = self.p["note"]
-        self.cache = {c["target"]: c for c in cache}
+        self.cache = {c["target"]: c for c in space.get("capabilities", [])}
+        # Freeze guidance for this run. Edits made while planning take effect next time.
+        self.notes = {k: info["note"] for k, info in space.get("capabilityInfo", {}).items()
+                      if k in routes and info.get("note")}
+        self.refreshed = set()
         self.snapshots = {}
         self.receipts = {}
 
@@ -175,8 +273,10 @@ class _Run:
             card["planning"] = self.p
             if tasks is not None:
                 card["tasks"] = tasks
-            if self.snapshots:
+            if self.refreshed:
                 space["capabilities"] = [self.cache[k] for k in self.routes if k in self.cache]
+                for k in self.refreshed:
+                    space.get("capabilityInfo", {}).get(k, {}).pop("error", None)
 
     def resolve(self, key):
         require(key in self.routes, f"目标 {key} 未关联或不是单仓目标，请核对项目范围")
@@ -188,27 +288,18 @@ class _Run:
         return projects.snapshot(roots, read_only=True)
 
     def ask(self, stage, payload, key=""):
-        model = self.p["model"]
-        params = dict(model=model["requested"], effort=model["requestedEffort"],
-                      cwd=self.routes[key]["roots"][0] if key else self.cwd)
+        payload = dict(payload, requirement=self.requirement)
         if key:
             require(self.snapshot(key) == self.snapshots[key], f"{key} 工作区变化，请重新规划")
-            payload = dict(payload, target=key)
-        if stage != "profile":
-            payload = dict(payload, requirement=self.requirement)
-        if self.planner.ask:
-            raw = self.planner.ask(stage, deepcopy(payload), **params)
-            result = planning_models.validate(stage, raw)
+            payload.update(target=key, manualNote=self.notes.get(key, ""))
         else:
-            receipt = dict(requested=params["model"], requestedEffort=params["effort"], actual="")
-            result = planning_models.ask(stage, payload, **params, on_model=lambda x: receipt.update(actual=x),
-                                         on_effort=lambda x: receipt.update(effort=x))
-            self.receipts[stage, key] = receipt
+            payload["manualNotes"] = self.notes
+        cwd = self.routes[key]["roots"][0] if key else self.cwd
+        result, receipt = self.planner.infer(stage, payload, self.p["model"], cwd)
+        self.receipts[stage, key] = receipt
         if key:
             require(self.snapshot(key) == self.snapshots[key], f"{key} 只读调研期间工作区变化，请重新规划")
-            if not _evidence(params["cwd"], result["evidence"]):
-                if stage == "profile":
-                    raise ValueError("缺少可核实的本仓代码依据")
+            if not _evidence(cwd, result["evidence"]):
                 result["questions"].append("请提供可核实的本仓代码依据")
         return result
 
@@ -233,22 +324,25 @@ class _Run:
 
     def profiles(self):
         self.snapshots = self.parallel(self.routes, self.snapshot, "核对仓库版本")
-        self.cache = {k: c for k, c in self.cache.items() if k in self.routes
-                      and c["stamp"] == self.snapshots[k][0] and c["roots"] == self.routes[k]["roots"]
-                      and c["id"] == self.routes[k]["id"]}
+        # Keep prior successful records visible on failure, but never use stale ones as hints.
+        current = {k for k, row in self.routes.items()
+                   if _matches(self.cache.get(k), row, self.snapshots[k][0])
+                   and self.cache[k].get("noteRev", "") == api._note_revision(self.notes.get(k, ""))}
+        missing = [k for k in self.routes if k not in current]
 
         def scan(key):
-            row = self.routes[key]
-            info = self.ask("profile", dict(label=row["label"], background=background), key)
-            require(info["role"], "未识别到仓库职责")
-            return dict(info, target=key, roots=row["roots"], id=row["id"],
-                        stamp=self.snapshots[key][0], updated=bridge.timestamp())
+            return self.planner.profile(self.routes[key], self.cache.get(key), self.notes.get(key, ""),
+                                        background, self.p["model"], self.snapshots[key])
 
-        missing = [k for k in self.routes if k not in self.cache]
+        def save(key, result):
+            self.cache[key] = result
+            self.refreshed.add(key)
+            current.add(key)
+
         # Keep siblings in the same wave independent. Later waves see completed, verified hints.
         for start in range(0, len(missing), 4):
-            background = [_compact(self.cache[k]) for k in self.routes if k in self.cache]
-            self.parallel(missing[start:start+4], scan, "只读分析项目能力", save=self.cache.__setitem__)
+            background = [_compact(self.cache[k]) for k in self.routes if k in current]
+            self.parallel(missing[start:start+4], scan, "只读分析项目能力", save=save)
         return [_compact(self.cache[k]) for k in self.routes]
 
     def investigate(self, profiles):

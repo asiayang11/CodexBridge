@@ -382,3 +382,37 @@ class AutoPlanTests(unittest.TestCase):
         self.assertEqual(list(f["tasks"]), ["@web"])
         self.assertFalse(f["planning"]["contracts"])
         self.assertFalse(self.writes)
+
+    def test_saved_guidance_refreshes_one_profile_and_only_reaches_coordinator_and_owner(self):
+        self.start()
+        recorded = []
+        note = "内部别名为查找中心，请复核旧版兼容性"
+
+        def record(stage, payload, **kwargs):
+            recorded.append((stage, payload))
+            return self.ask(stage, payload, **kwargs)
+
+        self.board.planner.ask = record
+        previous = self.current()
+        rev = self.call("list")["capabilityState"]["@api"]["rev"]
+        self.call("saveCapability", target="@api", note=note, rev=rev)
+        self.assertEqual(self.current(), previous)
+        self.assertFalse(recorded)
+        self.update("autoplan", confirm=True)
+        self.assertEqual(self.idle()["planning"]["status"], "ready")
+        self.assertFalse(self.call("list")["capabilityState"]["@api"]["needsRefresh"])
+        scans = [p for stage, p in recorded if stage == "profile"]
+        self.assertEqual([c["target"] for c in scans], ["@api"])
+        self.assertEqual(scans[0]["previous"]["role"], self.roles["@api"])
+        for stage, payload in recorded:
+            if stage in ("select", "merge"):
+                self.assertEqual(payload["manualNotes"], {"@api": note})
+            elif payload["target"] == "@api":
+                self.assertEqual(payload["manualNote"], note)
+            else:
+                self.assertNotIn(note, str(payload))
+        recorded.clear()
+        self.update("autoplan", confirm=True)
+        self.assertEqual(self.idle()["planning"]["status"], "ready")
+        self.assertFalse(any(s == "profile" for s, _ in recorded))
+        self.assertFalse(self.writes)

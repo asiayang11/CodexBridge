@@ -43,7 +43,7 @@ function involved(f){
 function createBoard(root,rpc,close){
   const get=s=>root.querySelector(s);
   const all=s=>Array.from(root.querySelectorAll(s));
-  let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],screen='home',focusId='',busy=false,poll=0;
+  let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',busy=false,poll=0;
   let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
   root.innerHTML='<div class="app"><header></header><main></main><div id="layer"></div><div id="notice" role="status"></div></div>';
   const main=get('main'),layer=get('#layer'),toast=get('#notice');
@@ -52,7 +52,7 @@ function createBoard(root,rpc,close){
     all('.tab').forEach(el=>el.classList.toggle('on',el.dataset.act===(name==='board'?'tasks':name)));
     get('.workspace').classList.toggle('chatting',screen==='chat');
     get('#filter').hidden=screen==='closed';
-    get('#q').placeholder=screen==='closed'?'搜索已关闭需求':'搜索需求或项目';
+    get('#q').placeholder=screen==='closed'?'搜索已关闭需求':screen==='projects'?'搜索项目、能力或接口':'搜索需求或项目';
     render();
     if(screen==='chat')talk.redraw();
   }
@@ -100,7 +100,8 @@ function createBoard(root,rpc,close){
     for(const el of all('[data-stage]'))el.textContent=modelName(el.dataset.stage);
   }
   function load(data){
-    features=data.features;projects=data.projects;capabilities=data.capabilities||[];settings=data.models;paintModels();
+    features=data.features;projects=data.projects;capabilities=data.capabilities||[];
+    capabilityState=data.capabilityState||{};settings=data.models;paintModels();
   }
   function fetchModels(refresh=false){
     if(!catalogRequest||refresh)catalogRequest=rpc({op:'models'}).then(r=>{
@@ -222,7 +223,9 @@ function createBoard(root,rpc,close){
       return `<div class="row pick"><span class="clip"><strong>${esc(p?.name||'已失效项目')}</strong><small>${esc([...set].map(baseName).join(' · '))}</small></span>${mini('unselect','取消关联','close',id)}</div>`;
     }).join('') || `<div class="hint">${icon('branch',24)}<p>从左侧选择项目。多目录项目可展开，只关联需要的仓库。</p></div>`;
     get('#count').textContent=links.size+' 项 · '+roots.size+' 个目录';
-    get('#warning').textContent=dup.size?'目录重复：'+[...dup].join('、')+'。展开项目，保留一处关联。':'';
+    const removed=lastCatalog.existing?.links.some(l=>l.roots.some(r=>!links.get(l.id)?.has(r)));
+    get('#warning').textContent=dup.size?'目录重复：'+[...dup].join('、')+'。展开项目，保留一处关联。':
+      removed?'保存后会移除已取消关联仓库在本空间的能力结论和手动补充。':'';
     get('[data-act="save-space"]').disabled=!!dup.size||!get('#space-name').value.trim();
   }
   async function saveSpace(){
@@ -286,14 +289,15 @@ function createBoard(root,rpc,close){
       return;
     }
     if(screen==='projects'){
-      const expanded=new Set(all('.project-capability details[open]').map(el=>el.dataset.target));
-      content.innerHTML=`<div class="project-grid">${space.links.filter(l=>!filter||filter===l.id).map(l=>{
-        const items=projects.filter(p=>p.id===l.id),name=items[0]?.label;
-        const profiles=capabilities.filter(c=>items.some(p=>p.target===c.target));
-        if(![name,...l.roots,...items.map(p=>p.target),...profiles.flatMap(c=>[c.role,...c.interfaces])].join(' ').toLowerCase().includes(q))return '';
-        return `<article><h2>${icon('folder',18)}${esc(name)}</h2>${items.map(p=>`<div class="repo"><code>${esc(p.target)}</code><small>${esc(p.roots.join(' · '))}</small>${!p.available?'<em class="red">不是可用的 Git 根目录</em>':''}${projectCapability(profiles.find(c=>c.target===p.target))}</div>`).join('')}</article>`;
-      }).join('')}</div>`;
-      for(const el of all('.project-capability details'))el.open=expanded.has(el.dataset.target);
+      const profiles=new Map(capabilities.map(c=>[c.target,c]));
+      const groups=new Map(projects.filter(p=>p.roots.length>1).map(p=>[p.id,p]));
+      const cards=projects.filter(p=>p.roots.length===1&&(!filter||filter===p.id)).map(p=>{
+        const profile=profiles.get(p.target),group=groups.get(p.id),state=capabilityState[p.target];
+        const terms=[p.label,p.target,p.roots[0],group?.target,profile?.role,...(profile?.interfaces||[]),state?.note];
+        if(!terms.join(' ').toLowerCase().includes(q))return '';
+        return projectCapability(p,profile,state||{status:'idle'},group);
+      });
+      content.innerHTML=`<div class="project-grid">${cards.join('')}</div>`;
       content.scrollTop=sy;
       if(!get('.repo'))content.innerHTML=`<div class="empty">${space.links.length?'没有匹配的项目':'暂未关联项目'}<br>${btn('config','管理关联','edit','light',space.id)}</div>`;
       return;
@@ -312,6 +316,54 @@ function createBoard(root,rpc,close){
     content.scrollLeft=sx;content.scrollTop=sy;
   }
   const opts=(target='')=>projects.map(p=>`<option value="${esc(p.target)}" ${target===p.target?'selected':''}>${esc(p.target)}${p.available?'':' · 目录不可用'}</option>`).join('');
+  function openCapability(target){
+    const project=projects.find(p=>p.target===target&&p.roots.length===1);
+    if(!project||!capabilityState[target])throw Error('项目已变化，请刷新项目列表');
+    modal('项目能力 · '+target,capabilityDrawer(project),true);
+    paintModels();syncCapability(true);
+  }
+  function syncCapability(saved=false){
+    const panel=get('.capability-detail'),target=panel.dataset.target;
+    const input=get('#capability-note'),state=capabilityState[target];
+    if(!state||(!saved&&panel.dataset.rev!==state.rev&&input.value!==input.defaultValue)){
+      get('#cap-conflict').hidden=false;
+      capabilityControls();return;
+    }
+    if(!saved&&panel.dataset.rev===state.rev)return;
+    const project=projects.find(p=>p.target===target);
+    const profile=capabilities.find(p=>p.target===target);
+    const wasRunning=panel.dataset.state==='running',running=state.status==='running';
+    panel.dataset.state=state.status;panel.dataset.rev=state.rev;
+    get('.cap-result').innerHTML=capabilityResult(project,profile,state);
+    input.defaultValue=input.value=state.note||'';
+    get('#cap-note-time').textContent=state.noteUpdated?'上次保存 '+state.noteUpdated.slice(0,16).replace('T',' '):'';
+    get('#cap-conflict').hidden=true;
+    const analyze=get('[data-act=analyze-capability]');
+    analyze.innerHTML=icon('refresh')+(running?'正在分析':profile?'重新生成':'开始分析');
+    analyze.disabled=running||!project.available;
+    capabilityControls();
+    if(wasRunning&&!running)notify(state.status==='failed'?'能力分析失败，请查看原因':'项目能力已更新',state.status==='failed');
+  }
+  function capabilityControls(){
+    const input=get('#capability-note'),running=get('.capability-detail').dataset.state==='running';
+    const conflict=!get('#cap-conflict').hidden;
+    input.readOnly=running;
+    get('#cap-note-count').textContent=input.value.length+' / 4000';
+    get('[data-act=clear-capability]').disabled=running||!input.value;
+    get('[data-act=save-capability]').disabled=running||conflict||input.value.trim()===input.defaultValue;
+    if(conflict)get('[data-act=analyze-capability]').disabled=true;
+  }
+  async function saveCapability(analyze){
+    const {target,rev}=get('.capability-detail').dataset;
+    const input=get('#capability-note'),note=input.value.trim();
+    epoch++;input.readOnly=true;
+    try{
+      const reply=await rpc({op:analyze?'analyzeCapability':'saveCapability',space:space.id,target,rev,note,
+        ...(analyze?{confirm:true}:{})});
+      load(reply);render();syncCapability(true);
+      notify(analyze?'已开始只读分析，可关闭详情稍后查看':note?'补充已保存':'补充已清空');
+    }finally{capabilityControls();}
+  }
   function taskLine(row={}){
     return `<div class="task-line"><div class="row"><select class="target" aria-label="选择执行项目">${opts(row.target)}</select><i></i>${mini('delete-line','移除任务','close')}</div>
       <textarea class="scope" rows="2" placeholder="这个项目负责什么？需要怎样验证？">${esc(row.scope)}</textarea><div class="deps"></div></div>`;
@@ -595,8 +647,11 @@ function createBoard(root,rpc,close){
     if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
-    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||JSON.stringify(capabilities)!==JSON.stringify(reply.capabilities||[])){
-      load(reply);render();if(focusId&&get('.drawer'))detail(focusId,Number(get('#round')?.value??-1));
+    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||
+       JSON.stringify(capabilities)!==JSON.stringify(reply.capabilities||[])||JSON.stringify(capabilityState)!==JSON.stringify(reply.capabilityState||{})){
+      load(reply);render();
+      if(get('.capability-detail'))syncCapability();
+      else if(focusId&&get('.drawer'))detail(focusId,Number(get('#round')?.value??-1));
     }
     if(force)notify('已更新任务和工作区状态');
   }
@@ -639,6 +694,11 @@ function createBoard(root,rpc,close){
         case 'add-line':return addLine();
         case 'delete-line':button.closest('.task-line').remove();return deps();
         case 'save-feature':return saveFeature();
+        case 'capability':return openCapability(id);
+        case 'clear-capability':{
+          const input=get('#capability-note');input.value='';input.focus();return capabilityControls();
+        }
+        case 'save-capability':case 'analyze-capability':return saveCapability(act==='analyze-capability');
         case 'autoplan':return autoplan();
         case 'replan':return replan();
         case 'detail':return detail(id);
@@ -661,6 +721,7 @@ function createBoard(root,rpc,close){
   });
   root.addEventListener('input',({target:t})=>{
     if(t.id==='q'){query=t.value;render();}
+    if(t.id==='capability-note')capabilityControls();
     if(t.id==='find-project')filterCatalog();
     if(t.id==='space-name'&&get('#no-project'))updateSelection();
   });

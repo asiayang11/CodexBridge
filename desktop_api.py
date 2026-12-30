@@ -139,6 +139,10 @@ def _save_space(data, req, op, catalog):
     links = _links(req["links"], catalog)
     routes = _routes(links, catalog, old.get("routes", []))
     reserved = {(r["target"], tuple(r["roots"])) for r in routes}
+    for target, info in old.get("capabilityInfo", {}).items():
+        if info.get("job"):
+            require((target, tuple(info["job"]["roots"])) in reserved,
+                    f"{target} 能力分析中，请完成后再解除关联")
     features = old.get("features", {})
     for fid, feature in features.items():
         require(not bridge.researching(feature), f"{fid} 自主规划中，请结束后再调整空间")
@@ -150,7 +154,12 @@ def _save_space(data, req, op, catalog):
             "相同的协作空间已存在")
     capabilities = [c for c in old.get("capabilities", [])
                     if (c["target"], tuple(c["roots"])) in reserved]
-    data[sid] = dict(old, name=name, links=links, routes=routes, features=features, capabilities=capabilities)
+    # Aliases alone are not identities. Drop annotations when the original binding is removed.
+    info = old.get("capabilityInfo", {})
+    kept = {r["target"]: info[r["target"]] for r in old.get("routes", [])
+            if r["target"] in info and (r["target"], tuple(r["roots"])) in reserved}
+    data[sid] = dict(old, name=name, links=links, routes=routes, features=features,
+                     capabilities=capabilities, capabilityInfo=kept)
     return dict(_spaces(data), space=sid)
 
 
@@ -191,15 +200,32 @@ def _validate_settings(settings, provider):
             _validate_selection(catalog, model, effort)
 
 
+def _note_revision(note):
+    return _revision(note) if note else ""
+
+
+def _capability_state(sid, space, row, profile):
+    info = space.get("capabilityInfo", {}).get(row["target"], {})
+    note = info.get("note", "")
+    job, error = info.get("job"), info.get("error", "")
+    return dict(rev=_revision(sid, row, info, profile), note=note, noteUpdated=info.get("noteUpdated", ""),
+                status="running" if job else "failed" if error else "idle", error=error,
+                needsRefresh=(profile or {}).get("noteRev", "") != _note_revision(note),
+                model=(job or profile or {}).get("model"))
+
+
 def _view(sid, space):
     features = {fid: dict(f, rev=_revision(sid, fid, f)) for fid, f in space["features"].items()}
     # Availability is a display hint. Actual dispatch rechecks catalog membership and Git roots.
     projects = [dict(r, available=all((Path(p) / ".git").exists() for p in r["roots"]))
                 for r in space["routes"]]
+    records = {c["target"]: c for c in space.get("capabilities", [])}
     capabilities = [{k: row[k] for k in ("target", "role", "interfaces", "evidence", "updated")}
-                    for row in space.get("capabilities", [])]
+                    for row in records.values()]
+    states = {r["target"]: _capability_state(sid, space, r, records.get(r["target"]))
+              for r in space["routes"] if len(r["roots"]) == 1}
     return dict(space=sid, name=space["name"], features=features, projects=projects, models=_settings(space),
-                capabilities=capabilities)
+                capabilities=capabilities, capabilityState=states)
 
 
 def _task(row):
@@ -275,6 +301,8 @@ class Dashboard:
         req = dict(request)
         op = _text(req, "op")
         req.pop("op")
+        if op in ("saveCapability", "analyzeCapability"):
+            return self.planner.capability(req, analyze=op == "analyzeCapability")
         if op == "autoplan":
             return self.planner.start(req)
         if op == "models":
