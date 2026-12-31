@@ -204,7 +204,7 @@ def list_models():
         return _catalog(client)
 
 
-def _skills(client, cwd):
+def _skills(client, cwd, text_only):
     """Match the active read-only capabilities. Never resolve a path supplied by the UI."""
     response = client.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
     entries = response.get("data")
@@ -216,7 +216,9 @@ def _skills(client, cwd):
     for skill in entries[0]["skills"]:
         # Plugins, external connectors and automatic dependency installation are off
         # for this client. Only native, enabled skills can be attached to the turn.
+        # With runtimeWorkspaceRoots=[], Codex does not inject repo-scoped skills.
         if (skill.get("enabled") is not True or skill.get("pluginId")
+                or (text_only and skill.get("scope") == "repo")
                 or (skill.get("dependencies") or {}).get("tools")):
             continue
         name, path, scope = skill.get("name"), skill.get("path"), skill.get("scope")
@@ -232,12 +234,12 @@ def _skills(client, cwd):
     return rows
 
 
-def list_skills(cwd):
+def list_skills(cwd, *, text_only=False):
     """List enabled non-plugin skills for the chosen Codex working directory."""
     if not os.path.isabs(cwd):
         raise RuntimeError("查询技能需要绝对目录")
     with _connect(20, cwd, experimental=True) as (client, _):
-        return [row for row, _ in _skills(client, cwd).values()]
+        return [row for row, _ in _skills(client, cwd, text_only).values()]
 
 
 def _selection(client, model, effort, resuming):
@@ -277,11 +279,14 @@ def converse(*, cwd: str, prompt: str, thread_id: str, schema: dict,
 
 
 def plan_once(*, cwd: str, prompt: str, schema: dict, text_only: bool, model, effort,
-              on_model=None, on_effort=None) -> str:
-    """Single-use planning turn. Never resume it for subsequent research or implementation."""
+              on_model=None, on_effort=None, skills=()) -> str:
+    """Single-use planning or learning turn. Never resume it for later work."""
+    if (not isinstance(skills, (list, tuple)) or not all(isinstance(key, str) for key in skills)
+            or len(set(skills)) != len(skills)):
+        raise RuntimeError("技能选择无效或重复，请重新选择")
     return _turn(cwd, [cwd], prompt, "", False, lambda _: None, 600 if text_only else 1800, schema,
                  text_only=text_only, model=model, on_model=on_model, effort=effort, on_effort=on_effort,
-                 ephemeral=True)
+                 ephemeral=True, skills=tuple(skills))
 
 
 def _readonly_options(client, cwd, text_only):
@@ -316,7 +321,7 @@ def _check_readonly_thread(client, tid, result, text_only):
 
 
 def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
-          text_only, model, on_model, effort, on_effort, ephemeral=False):
+          text_only, model, on_model, effort, on_effort, ephemeral=False, skills=()):
     if not roots or cwd != roots[0] or not all(os.path.isabs(p) for p in roots):
         raise RuntimeError("工作目录必须是首个仓库，所有目录须为绝对路径")
     if (not isinstance(write, bool) or not isinstance(thread_id, str)
@@ -368,6 +373,11 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
                    "approvalPolicy": "never", "input": [{"type": "text", "text": prompt}]}
         if not write:
             _check_readonly_thread(client, thread["id"], result, text_only)
+        if skills:
+            available = _skills(client, cwd, text_only)
+            if not all(key in available for key in skills):
+                raise RuntimeError("所选技能已禁用或不适用于当前目录，请重新选择")
+            request["input"].extend(available[key][1] for key in skills)
         if text_only:
             request.update(environments=[], runtimeWorkspaceRoots=[])
         selected = result.get("model")
