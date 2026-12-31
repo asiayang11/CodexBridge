@@ -27,6 +27,24 @@ class LearningStorage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 db.read("../spaces")
 
+    def test_older_question_prefixes_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Notebooks(folder)
+            with db.edit(create=lambda: new_space("学习")) as book:
+                root = book["nodes"][book["root"]]
+                root["messages"].append(turn("A", answer="a"))
+                question = "请帮我详细解释一下推荐系统里向量的更新机制，以及" + "后续内容" * 10
+                for source in (None, "manual"):
+                    child = branch(book, root, root["messages"][0]["id"], "", question)
+                    child["messages"].append(turn(question, answer="x"))
+                    child["title"] = question[:42] + "…"
+                    if source:
+                        child["titleSource"] = source
+            _, legacy, manual = db.read(book["id"])["nodes"].values()
+            self.assertEqual(legacy["title"], "推荐系统里向量的更新机制")
+            self.assertEqual(manual["title"], question[:42] + "…")
+            self.assertEqual(legacy["messages"][0]["question"], question)
+
     def test_incomplete_anchor(self):
         book = new_space("新建")
         root = book["nodes"][book["root"]]

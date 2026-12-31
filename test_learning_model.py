@@ -63,6 +63,17 @@ class LearningModel(unittest.TestCase):
                 self.assertTrue(all("skills" not in c for c in self.calls[:-1]))
                 self.assertEqual(self.calls[-1]["skills"], ["x"])
 
+    def test_title_is_requested_with_the_answer_only(self):
+        with patch("learning_session.ask", return_value='{"title":"向量更新","answer":"正文"}') as ask:
+            result = learning_model.answer_question(cwd=self.cwd, resolve_project=None, records=[],
+                question="为什么向量会变？", summary=False, want_title=True)
+            self.assertEqual(result, ("正文", "", "向量更新"))
+            self.assertEqual(ask.call_count, 1)
+            self.assertEqual(set(ask.call_args.kwargs["schema"]["required"]), {"title", "answer"})
+        with patch("learning_session.ask", self.fake):
+            self.ask(summary=True)
+            self.assertNotIn("title", self.calls[-1]["schema"]["properties"])
+
     def test_invalid_answer(self):
         for invalid in ("not json", "[]", '{"answer":""}', '{"answer":42}'):
             with patch("learning_session.ask", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):

@@ -11,7 +11,7 @@ from learning_approvals import Approvals
 from bridge import require, timestamp
 from learning_context import build_context
 from learning_model import answer_question
-from learning_space import Notebooks, branch, example_space, new_space, turn
+from learning_space import Notebooks, branch, example_space, new_space, preview_title, turn
 
 
 def _text(value, limit=80, *, empty=False):
@@ -175,8 +175,16 @@ class Learning:
 
         require("space" in req, "请选择学习空间")
         sid = _text(req.pop("space"))
-        if op in ("learningRename", "learningArchive", "learningPosition"):
+        if op in ("learningRename", "learningRenameNode", "learningArchive", "learningPosition"):
             with self.books.edit(sid) as book:
+                if op == "learningRenameNode":
+                    _fields(req, "node", "title")
+                    require(not book["archived"], "请先恢复已归档的学习空间")
+                    title = _text(req["title"], 80)
+                    require(title.isprintable(), "会话标题请使用单行文字")
+                    _node(book, req["node"]).update(title=title, titleSource="manual")
+                    book["updated"] = timestamp()
+                    return dict(title=title)
                 if op == "learningPosition":
                     _fields(req, "node", "scroll", "activate")
                     position = req["scroll"]
@@ -245,6 +253,11 @@ class Learning:
                     records = build_context(nodes, nid, summary)
                     require(not summary or records, "当前分支还没有可总结的已完成问答")
                     scope = len({row["node"] for row in records if row["relation"] == "descendant"})
+                    want_title = (not summary and current.get("titleSource") != "manual"
+                                  and not any(m["kind"] == "ask" and m["status"] == "done"
+                                              for m in current["messages"]))
+                    if want_title:
+                        current.update(title=preview_title(question), titleSource="preview")
                     msg = turn(question, summary=summary, scope=scope)
                     if options is not None:
                         msg["options"] = options
@@ -255,14 +268,14 @@ class Learning:
                 # Only schedule after the snapshot has been published. Worker re-reads
                 # for completion, preserving navigation and concurrent sibling turns.
                 self.pool.submit(self._run, book["id"], nid, msg["id"], lease, book["project"],
-                                 records, question, summary, options)
+                                 records, question, summary, options, want_title)
             except BaseException:
                 if lease:
                     lease.close()
                 raise
         return book
 
-    def _run(self, sid, nid, mid, lease, project, records, question, summary, options):
+    def _run(self, sid, nid, mid, lease, project, records, question, summary, options, want_title):
         with lease:
             try:
                 def resolve():
@@ -272,17 +285,24 @@ class Learning:
                     return self.approvals.ask(sid, nid, mid, method, params)
 
                 cwd = self._workdir(sid)
-                text, model = self.answer(cwd=cwd, resolve_project=resolve, records=records,
-                                          question=question, summary=summary, options=options,
-                                          interactive=interactive)
+                response = self.answer(cwd=cwd, resolve_project=resolve, records=records,
+                                       question=question, summary=summary, options=options,
+                                       interactive=interactive, want_title=want_title)
+                text, model = response[:2]
                 result = dict(status="done", answer=_text(text, 120000), model=model)
             except (OSError, RuntimeError, ValueError) as exc:
                 result = dict(status="error", error=str(exc)[:500] or "回答失败，请重试")
             except Exception as exc:
                 result = dict(status="error", error=f"回答中断（{type(exc).__name__}），请重试")
             with self.books.edit(sid) as book:
-                latest = _node(book, nid)["messages"][-1]
+                current = _node(book, nid)
+                latest = current["messages"][-1]
                 if latest["id"] == mid and latest["status"] == "pending":
                     latest.update(result)
+                    # A rename while the model was answering takes precedence.
+                    if want_title and result["status"] == "done" and current.get("titleSource") == "preview":
+                        title = response[2] if len(response) == 3 else ""
+                        if isinstance(title, str) and title.strip() and title.isprintable() and len(title) <= 24:
+                            current.update(title=title.strip(), titleSource="auto")
                     book["updated"] = timestamp()
                 Path(lease.name).unlink(missing_ok=True)

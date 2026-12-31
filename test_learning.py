@@ -223,6 +223,52 @@ class LearningAPI(unittest.TestCase):
         self.assertNotIn("approvals", self.book)
         self.assertEqual(self.book["nodes"][root]["messages"][-1]["answer"], "decline")
 
+    def test_generated_titles_are_per_node_and_do_not_change_questions(self):
+        def named(**data):
+            response = self.answer(**data)
+            return (*response, "向量更新" if data["records"] else "推荐模型") if data["want_title"] else response
+
+        self.api.learning.answer = named
+        root = self.new()
+        self.call("Ask", space=self.sid, node=root, question="解释一下推荐模型")
+        anchor = self.wait(root)
+        question = "请帮我详细解释一下同一个视频的向量为什么会随着训练变化，并用一个具体的例子来解释"
+        child = self.fork(root, anchor, question)
+        self.wait(child)
+        self.assertEqual(self.book["nodes"][root]["title"], "推荐模型")
+        self.assertEqual(self.book["nodes"][child]["title"], "向量更新")
+        self.assertEqual(self.book["nodes"][child]["messages"][0]["question"], question)
+        self.assertEqual(self.call("List")["spaces"][0]["activeTitle"], "向量更新")
+        self.call("Ask", space=self.sid, node=child, question="再举一例")
+        self.wait(child)
+        self.assertEqual([c["want_title"] for c in self.calls], [True, True, False])
+        self.assertEqual(self.book["nodes"][child]["title"], "向量更新")
+        self.assertNotIn("向量更新", str(self.calls[-1]["records"]))
+
+    def test_rename_during_first_turn_overrides_late_title(self):
+        self.api.learning.answer = lambda **data: (*self.answer(**data), "迟来的标题")
+        root = self.new(question="阻塞")
+        for bad in ("", "  ", "换\n行", "x" * 81):
+            with self.assertRaises(ValueError):
+                self.call("RenameNode", space=self.sid, node=root, title=bad)
+        self.call("RenameNode", space=self.sid, node=root, title=" 自己的标题 ")
+        self.release.set()
+        self.wait(root)
+        self.assertEqual(self.book["name"], "新主题")
+        self.assertEqual(self.book["nodes"][root]["title"], "自己的标题")
+        self.assertEqual(self.book["nodes"][root]["titleSource"], "manual")
+        self.call("Summary", space=self.sid, node=root)
+        self.wait(root)
+        self.assertFalse(self.calls[-1]["want_title"])
+        self.assertEqual(self.book["nodes"][root]["title"], "自己的标题")
+
+    def test_bad_title_never_discards_a_good_answer(self):
+        self.api.learning.answer = lambda **data: ("有效回答", "model", "超长" * 500)
+        root = self.new(question="请帮我详细解释一下向量更新的原因，以及向量具体是如何更新的")
+        self.wait(root)
+        self.assertEqual(self.book["nodes"][root]["title"], "向量更新的原因")
+        self.assertEqual(self.book["nodes"][root]["messages"][0]["answer"], "有效回答")
+
     def test_invalid_turns_are_atomic(self):
         root = self.new()
         for op, args in [("Summary", {}), ("Ask", dict(question=" ")), ("Ask", dict(question="x"*12001)),
