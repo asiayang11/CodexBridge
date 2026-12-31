@@ -301,6 +301,12 @@ function requestsLearningSummary(text){
     /^(?:请|麻烦)?(?:你)?(?:帮我|给我)?(?:总结|汇总|小结)(?:一下|下)?(?:当前|本次|这次|刚才|之前|我们|全部|所有|目前|所学|以上|本分支|这段|[。！!？?\s]*$)/.test(value);
 }
 
+function learningDestination({fork,newBranch},text,anchor){
+  if(fork)return 'fork';
+  if(requestsLearningSummary(text))return 'summary';
+  return newBranch&&anchor?'branch':'stay';
+}
+
 function learningReader({main,get,rpc,notify,tools}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve(), mapView=true, folded=false;
@@ -308,7 +314,7 @@ function learningReader({main,get,rpc,notify,tools}){
   // Keep the main question intact while drafting a side question, even across tab switches.
   const drafts=new Map(), expanded=new Set();
   function draft(){
-    if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null,continueHere:false,params:learningOptions(space.preferences)});
+    if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null,newBranch:false,params:learningOptions(space.preferences)});
     return drafts.get(node.id);
   }
   function save(target,activate=false){
@@ -367,10 +373,7 @@ function learningReader({main,get,rpc,notify,tools}){
     return node.messages.map(m=>learningEntry(m,index,expanded,index.waiting.has(node.id))).join('');
   }
   function destination(){
-    const {fork,continueHere}=draft();
-    if(fork)return 'fork';
-    if(requestsLearningSummary(get('#learn-question').value))return 'summary';
-    return !continueHere&&latestAnswer(node)?'branch':'stay';
+    return learningDestination(draft(),get('#learn-question').value,latestAnswer(node));
   }
   function controls(){
     const {fork}=draft(), pending=index.pending.has(node.id);
@@ -456,7 +459,7 @@ function learningReader({main,get,rpc,notify,tools}){
                 <div id="learn-tools"></div>
                 <small id="learn-mode"></small>
                 <select id="learn-target" aria-label="发送到" title="新分支继承到当前会话最后一条已完成的回答">
-                  <option value="branch">新分支</option><option value="stay">本会话</option>
+                  <option value="stay">本会话</option><option value="branch">新分支</option>
                 </select>
                 ${learnButton('send','','send','primary send','','Enter 发送 · Shift + Enter 换行')}
               </div>
@@ -554,7 +557,7 @@ function learningReader({main,get,rpc,notify,tools}){
       if(learn!=='retry')draft().params.skills=[];
       if(learn==='send'){
         if(fork)draft().fork=null;
-        else draft().text='';
+        else {draft().text='';draft().newBranch=false;}
       }
       if(!live)return;
       const created=request.op==='learningFork';
@@ -583,7 +586,7 @@ function learningReader({main,get,rpc,notify,tools}){
   }
   main.addEventListener('change',({target:t})=>{
     if(!live||t.id!=='learn-target')return;
-    draft().continueHere=t.value==='stay';
+    draft().newBranch=t.value==='branch';
     controls();
     get('#learn-question').focus({preventScroll:true});
   });

@@ -66,3 +66,11 @@ for(const current of Object.keys(space.nodes)){
   }
 }
 console.log('PASS · map fit and active node framing at four viewport sizes');
+
+// A new branch always requires an explicit action and a completed source answer.
+assert.equal(graph.learningDestination({},'继续解释',{}),'stay');
+assert.equal(graph.learningDestination({newBranch:true},'继续解释',null),'stay');
+assert.equal(graph.learningDestination({newBranch:true},'继续解释',{}),'branch');
+assert.equal(graph.learningDestination({fork:{anchor:'a'}},'继续解释',{}),'fork');
+assert.equal(graph.learningDestination({newBranch:true},'/总结 关键概念',{}),'summary');
+console.log('PASS · stay by default / explicit fork / summary');
