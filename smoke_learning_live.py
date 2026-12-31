@@ -10,6 +10,7 @@ from pathlib import Path
 import shlex
 import sys
 import tempfile
+from threading import Event
 import time
 import uuid
 from unittest.mock import patch
@@ -108,7 +109,49 @@ def check_bytedcli(api, project, wait, args):
     print("PASS · bytedcli document and source confirmed on main and child", flush=True)
 
 
-def run(bytedcli=None):
+def check_interrupt(api, project, wait):
+    """Observe the actual server response, independent of the local stopped state."""
+    call = transport._Client.call
+    started, interrupted = Event(), Event()
+    target = {}
+
+    def trace(client, method, params):
+        result = call(client, method, params)
+        if method == "turn/start":
+            target.update(threadId=params["threadId"], turnId=result["turn"]["id"])
+            started.set()
+        elif (method == "turn/interrupt" and started.is_set() and params == target
+              and isinstance(result, dict)):
+            interrupted.set()
+        return result
+
+    with patch.object(transport._Client, "call", trace):
+        book = api.handle(dict(op="learningNew", name="中断实测", project=project,
+                               question="请用三句话介绍特征向量。仅回答文字，不调用工具。"))
+        sid, nid = book["id"], book["root"]
+        mid = book["nodes"][nid]["messages"][0]["id"]
+        deadline = time.monotonic() + 60
+        while not started.wait(.1):
+            live = api.handle(dict(op="learningGet", space=sid))
+            msg = live["nodes"][nid]["messages"][0]
+            if msg["status"] != "pending":
+                raise RuntimeError(msg.get("error") or "未观测到 Codex 启动轮次")
+            if live.get("approvals") or time.monotonic() >= deadline:
+                break
+        api.handle(dict(op="learningStop", space=sid, node=nid, message=mid))
+        if not interrupted.wait(5):
+            raise RuntimeError("未收到匹配本轮的 Codex turn/interrupt 成功回执")
+    print("PASS · matching turn/interrupt acknowledged by Codex", flush=True)
+    next_turn = api.handle(dict(op="learningAsk", space=sid, node=nid,
+                                question="不要使用工具。请只回复 K71。"))
+    answer = wait(next_turn, nid)
+    stopped, done = api.handle(dict(op="learningGet", space=sid))["nodes"][nid]["messages"]
+    assert stopped["id"] == mid and stopped["status"] == "stopped" and not stopped["answer"]
+    assert done["id"] == answer["id"] != mid and done["status"] == "done" and "K71" in done["answer"]
+    print("PASS · stopped turn preserved / same-branch follow-up", flush=True)
+
+
+def run(bytedcli=None, interrupt=False):
     with tempfile.TemporaryDirectory(prefix="learning-live-") as folder:
         base = Path(folder).resolve()
         empty, home = base / "onlineps-empty", base / "catalog"
@@ -138,6 +181,10 @@ def run(bytedcli=None):
             while time.monotonic() - started < 600:
                 live = api.handle(dict(op="learningGet", space=book["id"]))
                 for request in live.get("approvals", []):
+                    if interrupt:
+                        api.handle(dict(op="learningStop", space=book["id"], node=request["node"],
+                                        message=request["message"]))
+                        raise RuntimeError("中断测试不允许额外授权")
                     pending_at = time.monotonic()
                     respond(api, request)
                     started += time.monotonic() - pending_at
@@ -151,8 +198,12 @@ def run(bytedcli=None):
             raise RuntimeError("学习问答等待超时")
 
         try:
-            if bytedcli:
-                check_bytedcli(api, dict(id=project["id"], root=str(empty)), wait, bytedcli)
+            if bytedcli or interrupt:
+                selection = dict(id=project["id"], root=str(empty))
+                if interrupt:
+                    check_interrupt(api, selection, wait)
+                else:
+                    check_bytedcli(api, selection, wait, bytedcli)
                 assert len(catalog()) == 1 and not list(empty.iterdir())
                 print("PASS · one disposable project, still empty")
                 return
@@ -186,7 +237,10 @@ def run(bytedcli=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bytedcli", nargs=7, metavar=("DOC_URL", "REPO", "PATH", "START", "END",
-                                                       "DOC_MARKER", "CODE_MARKER"),
-                        help="Check OnlinePS document and code using the selected skill. Approve interactively.")
-    run(parser.parse_args().bytedcli)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bytedcli", nargs=7, metavar=("DOC_URL", "REPO", "PATH", "START", "END",
+                                                     "DOC_MARKER", "CODE_MARKER"),
+                      help="Check OnlinePS document and code using the selected skill. Approve interactively.")
+    mode.add_argument("--interrupt", action="store_true",
+                      help="Check native turn interruption and a follow-up without approving any requests.")
+    run(**vars(parser.parse_args()))

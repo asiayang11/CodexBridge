@@ -1,10 +1,12 @@
 """Offline checks for the evidence collected by the optional live test."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from smoke_learning_live import respond, verified
+import transport
+from smoke_learning_live import check_interrupt, respond, verified
 
 
 class LearningEvidence(TestCase):
@@ -30,3 +32,23 @@ class LearningEvidence(TestCase):
                 self.assertRaisesRegex(RuntimeError, "未授权"):
             respond(api, request)
         api.handle.assert_not_called()
+
+    def test_local_stop_without_matching_rpc_success_is_insufficient(self):
+        def handle(request):
+            if request["op"] == "learningNew":
+                transport._Client.call(None, "turn/start", {"threadId": "thread"})
+                return dict(id="space", root="node", nodes={"node": dict(messages=[dict(id="message")])})
+            self.assertEqual(request, dict(op="learningStop", space="space", node="node", message="message"))
+            transport._Client.call(None, "turn/interrupt", params)
+            return dict(status="stopped")
+
+        correct = dict(threadId="thread", turnId="turn")
+        for params, reply in [(dict(correct, threadId="other"), {}), (dict(correct, turnId="stale"), {}),
+                              (correct, None)]:
+            receipt = Event()
+            with self.subTest(params=params, reply=reply), \
+                 patch.object(transport._Client, "call", side_effect=[dict(turn=dict(id="turn")), reply]), \
+                 patch("smoke_learning_live.Event", side_effect=[Event(), receipt]), \
+                 patch.object(receipt, "wait", side_effect=lambda _: receipt.is_set()), \
+                 self.assertRaisesRegex(RuntimeError, "turn/interrupt"):
+                check_interrupt(Mock(handle=handle), {}, Mock())
