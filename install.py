@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 
+from desktop import VERSION
+
 ROOT = Path(__file__).resolve().parent
 APP = Path.home() / "Applications/协作空间.app"
 BUNDLE = "local.codexbridge.collaboration"
@@ -42,7 +44,7 @@ def build(app, python, codex_bin):
     info = dict(CFBundleExecutable=executable.name, CFBundleIdentifier=BUNDLE,
                 CFBundleName="工作空间", CFBundleDisplayName="工作空间",
                 CFBundleDevelopmentRegion="zh-Hans", CFBundlePackageType="APPL",
-                CFBundleShortVersionString="0.9.0", CFBundleVersion="9",
+                CFBundleShortVersionString=VERSION, CFBundleVersion="10",
                 LSUIElement=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in FILES:

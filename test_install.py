@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import install
-from desktop import workspace_profile
+from desktop import VERSION, workspace_profile
 
 
 class Packaging(unittest.TestCase):
@@ -20,8 +20,13 @@ class Packaging(unittest.TestCase):
                     self.assertEqual(fresh, base / "Desktop-Workspace")
                     with workspace_profile(base) as again:
                         self.assertIsNone(again)
-                        self.assertTrue((base / "reopen-workspace").is_file())
+                        self.assertTrue((base / ("reopen-" + VERSION)).is_file())
                         self.assertFalse((base / "reopen").exists())
+            with (base / "workspace.lock").open("a") as previous:
+                fcntl.flock(previous, fcntl.LOCK_EX)
+                with workspace_profile(base) as current:
+                    self.assertEqual(current, base / ("Desktop-Workspace-" + VERSION))
+                    self.assertFalse((base / "reopen-workspace").exists())
             with workspace_profile(base) as normal:
                 self.assertEqual(normal, base / "Desktop")
 

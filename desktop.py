@@ -15,6 +15,7 @@ from desktop_api import Dashboard, SPACE_HOME
 from project_catalog import list_projects
 
 HERE = Path(__file__).resolve().parent
+VERSION = "0.10.0"
 LABEL = "工作空间"
 HOST = "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"
 
@@ -132,7 +133,7 @@ class Launcher:
         reported = ""
         ready_count = 0
         show = True
-        reopen = SPACE_HOME / "reopen-workspace"
+        reopen = SPACE_HOME / ("reopen-" + VERSION)
         try:
             self.pipe.call("Browser.getVersion", timeout=18)
             while not self.pipe.closed.is_set():
@@ -163,19 +164,26 @@ class Launcher:
 def workspace_profile(base):
     """Never take over an old collaboration window or share a live Electron profile."""
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (base / "workspace.lock").open("a") as lock, (base / "desktop.lock").open("a") as legacy:
+    with (base / ("workspace-" + VERSION + ".lock")).open("a") as release, \
+            (base / "workspace.lock").open("a") as previous, (base / "desktop.lock").open("a") as legacy:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(release, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            (base / "reopen-workspace").touch(mode=0o600, exist_ok=True)
+            (base / ("reopen-" + VERSION)).touch(mode=0o600, exist_ok=True)
             yield None
             return
+        # Versions before 0.10 cannot identify their loaded scripts. Reuse a live
+        # launcher only for the same release, otherwise leave its profile alone.
         try:
-            fcntl.flock(legacy, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            profile = base / "Desktop"
+            fcntl.flock(previous, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            # Pre-0.9 launchers cannot handle the new navigation or the learning RPCs.
-            profile = base / "Desktop-Workspace"
+            profile = base / ("Desktop-Workspace-" + VERSION)
+        else:
+            try:
+                fcntl.flock(legacy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                profile = base / "Desktop"
+            except BlockingIOError:
+                profile = base / "Desktop-Workspace"
         profile.mkdir(mode=0o700, parents=True, exist_ok=True)
         yield profile
 
