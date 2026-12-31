@@ -1,0 +1,12 @@
+/* Let the hit area straddle the existing divider without taking space from either pane. */
+.learn-splitter{display:none;position:relative;z-index:1;flex:0 0 12px;margin-inline:-5px -7px;
+  cursor:col-resize;touch-action:none;user-select:none;outline:none}
+@container(min-width:871px){
+  .learn-room:not(.learn-max,.learn-folded)>.learn-splitter{display:block}
+}
+.learn-splitter:before,.learn-splitter:after{content:"";position:absolute;left:4.5px;transform:translateX(-50%)}
+.learn-splitter:before{inset-block:0;width:2px}
+.learn-splitter:after{top:calc(50% - 17px);height:34px;width:4px;border-radius:4px;
+  background:color-mix(in srgb,var(--muted) 48%,var(--hair))}
+.learn-splitter:is(:hover,:focus-visible,.dragging):before,
+.learn-splitter:is(:hover,:focus-visible,.dragging):after{background:var(--accent)}
