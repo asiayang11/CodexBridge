@@ -162,20 +162,24 @@ class LearningAPI(unittest.TestCase):
 
     def test_skills_use_only_notebook_or_registered_project_directory(self):
         seen = []
-        self.api.learning.skills = lambda path: seen.append(path) or []
+        self.api.learning.skills = lambda path, text_only: seen.append((path,text_only)) or []
         self.call("Skills", project=None)
-        self.assertNotEqual(Path(seen[0]), self.root)
+        self.assertNotEqual(Path(seen[0][0]), self.root)
+        self.assertTrue(seen[0][1])
         selection = dict(id="empty", root=str(self.root))
         self.call("Skills", project=selection)
         self.new(project=selection)
         self.call("Skills", space=self.sid)
-        self.assertEqual(seen[1:], [str(self.root)] * 2)
+        self.assertEqual(seen[1:], [(str(self.root),False)] * 2)
         self.projects.clear()
         with self.assertRaises(ValueError):
             self.call("Skills", space=self.sid)
         with self.assertRaises(ValueError):
             self.call("Skills", project=None, cwd="/")
         self.assertEqual(len(seen), 3)
+        self.call("Skills", space=self.sid, summary=True)
+        self.assertTrue(seen[-1][1])
+        self.assertNotEqual(Path(seen[-1][0]), self.root)
 
     def test_options_apply_to_selected_turn_and_survive_retry(self):
         skill = dict(id="a" * 64, name="examples")

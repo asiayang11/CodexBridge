@@ -3,11 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import math
 import re
-
-import transport
 from pathlib import Path
 from threading import Lock
 
+import transport
 from bridge import require, timestamp
 from learning_context import build_context
 from learning_model import answer_question
@@ -105,9 +104,11 @@ class Learning:
 
     def _skills(self, req):
         if "space" in req:
+            summary = req.pop("summary", False)
+            require(type(summary) is bool, "请指定技能使用范围")
             _fields(req, "space")
             book = self.books.read(req["space"])
-            selection, sid = book["project"], book["id"]
+            selection, sid = None if summary else book["project"], book["id"]
         else:
             _fields(req, "project")
             selection, sid = req["project"], "new"
@@ -116,7 +117,7 @@ class Learning:
                 _fields(selection, "id", "root")
         project = self._project(selection)
         cwd = project["root"] if project else str(self._workdir(sid))
-        return dict(skills=self.skills(cwd))
+        return dict(skills=self.skills(cwd, text_only=not project))
 
     def handle(self, op, req):
         if op == "learningSkills":
