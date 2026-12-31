@@ -858,7 +858,7 @@ def run():
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
 
         def learner(*, cwd, resolve_project, records, question, summary, options, interactive, want_title=False,
-                    cancelled=None):
+                    cancelled=None, progress=None):
             def reply(answer, title):
                 return (answer, 'test', title) if want_title else (answer, 'test')
 

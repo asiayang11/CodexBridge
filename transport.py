@@ -27,6 +27,7 @@ class _Client:
         self.buffer = bytearray()
         self.early = deque()
         self.interactive = None
+        self.on_event = None
         os.set_blocking(proc.stdin.fileno(), False)
 
     def remaining(self):
@@ -52,6 +53,8 @@ class _Client:
             if end >= 0:
                 obj = json.loads(self.buffer[:end])
                 del self.buffer[:end + 1]
+                if self.on_event and obj.get("method") == "account/rateLimits/updated":
+                    self.on_event(obj["method"], obj["params"])
                 if "method" in obj and "id" in obj:
                     if self.interactive is not None:
                         result = self.interactive(obj["method"], obj.get("params", {}))
@@ -84,6 +87,8 @@ class _Client:
             msg = self.receive()
             if msg.get("id") == self.sequence:
                 if "error" in msg:
+                    if self.on_event:
+                        self.on_event("rpc/error", msg["error"])
                     code = msg["error"].get("code")
                     raise RuntimeError(f"Codex {method} 失败（{code}）")
                 return msg["result"]
@@ -115,6 +120,8 @@ class _Client:
                     raise RuntimeError("Codex 提交被 UserPromptSubmit 钩子拦截，任务未执行，请核对项目权限")
                 turn = p["turn"]
                 if turn["status"] != "completed":
+                    if self.on_event:
+                        self.on_event("turn/completed", p)
                     raise RuntimeError(f"Codex 轮次未完成（{turn['status']}）")
                 for item in turn.get("items", []):
                     if text_only and item["type"] not in _TEXT_ITEMS:
@@ -126,6 +133,8 @@ class _Client:
                 return last
             if p.get("turnId") != turn_id:
                 continue
+            if self.on_event and msg.get("method") in ("item/started", "item/completed", "error"):
+                self.on_event(msg["method"], p)
             if (text_only and msg.get("method") in ("item/started", "item/completed")
                     and p["item"]["type"] not in _TEXT_ITEMS):
                 raise RuntimeError("协调会话检测到非文本工具事件，已中止")

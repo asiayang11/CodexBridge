@@ -19,7 +19,7 @@ FILES = ("desktop.py", "desktop_api.py", "cdp_pipe.py", "bridge.py", "projects.p
          "project_catalog.py", "transport.py", "space_cli.py", "coordinator.py", "coordination_prompts.py",
          "prompts/coordinator.md", "prompts/refine.md", "desktop/dialog.js",
          "learning.py", "learning_context.py", "learning_space.py", "learning_model.py",
-         "learning_approvals.py", "learning_session.py", "examples/onlineps.json",
+         "learning_approvals.py", "learning_session.py", "learning_status.py", "examples/onlineps.json",
          "planning.py", "planning_models.py", "desktop/planning.js", "desktop/activity.js",
          "desktop/learning_splitter.js", "desktop/learning_splitter.css",
          "desktop/learning_graph.js", "desktop/learning_graph.css",

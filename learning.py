@@ -12,6 +12,7 @@ from bridge import require, timestamp
 from learning_context import build_context
 from learning_model import answer_question
 from learning_space import Notebooks, branch, delete_branch, example_space, new_space, preview_title, turn
+from learning_status import LearningError
 
 
 def _text(value, limit=80, *, empty=False):
@@ -64,6 +65,7 @@ class Learning:
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="learning")
         self.lock = Lock()
         self.jobs = {}
+        self.progress = {}
         self.closed = False
 
     def close(self, wait):
@@ -154,7 +156,12 @@ class Learning:
                     self._recover(book)
                 pending = self.approvals.pending(book["id"])
                 if pending:
-                    return dict(book, approvals=pending)
+                    book["approvals"] = pending
+                with self.lock:
+                    updates = {m["id"]: self.progress[m["id"]] for m in _waiting(book)
+                               if m["id"] in self.progress}
+                if updates:
+                    book["progress"] = updates
             return book
         if op == "learningExample":
             _fields(req)
@@ -319,12 +326,21 @@ class Learning:
                 def interactive(method, params):
                     return self.approvals.ask(sid, nid, mid, method, params, cancelled=cancelled)
 
+                def progress(update):
+                    with self.lock:
+                        if not cancelled.is_set():
+                            self.progress[mid] = update
+
+                progress(dict(label="正在整理总结" if summary else "正在处理"))
                 cwd = self._workdir(sid)
                 response = self.answer(cwd=cwd, resolve_project=resolve, records=records,
                                        question=question, summary=summary, options=options,
-                                       interactive=interactive, want_title=want_title, cancelled=cancelled)
+                                       interactive=interactive, want_title=want_title, cancelled=cancelled,
+                                       progress=progress)
                 text, model = response[:2]
                 result = dict(status="done", answer=_text(text, 120000), model=model)
+            except LearningError as exc:
+                result = exc.fields
             except (OSError, RuntimeError, ValueError) as exc:
                 result = dict(status="error", error=str(exc)[:500] or "回答失败，请重试")
             except Exception as exc:
@@ -347,5 +363,6 @@ class Learning:
         finally:
             with self.lock:
                 self.jobs.pop(key, None)
+                self.progress.pop(mid, None)
             with lease:
                 Path(lease.name).unlink(missing_ok=True)

@@ -25,7 +25,8 @@ _REDUCE = """以下是超长学习记录中的连续片段，边缘可能截断�
 保留各层分支、引用、问题、关键例子、答案及不确定性，保持顺序。child 只作为问题索引。"""
 
 
-def _call(cwd, instruction, body, *, interactive, cancelled, options=None, apply_skills=True, want_title=False):
+def _call(cwd, instruction, body, *, interactive, cancelled, options=None, apply_skills=True,
+          want_title=False, progress=None):
     options = options or {}
     skills = [s['id'] for s in options.get('skills', [])] if apply_skills else []
     models = []
@@ -34,7 +35,8 @@ def _call(cwd, instruction, body, *, interactive, cancelled, options=None, apply
         instruction += "\n" + _TITLE
     raw = learning_session.ask(
         cwd=str(cwd), prompt="\n".join([_RULES, instruction, body]),
-        schema=schema, interactive=interactive, cancelled=cancelled, model=options.get("model") or None,
+        schema=schema, interactive=interactive, cancelled=cancelled, progress=progress,
+        model=options.get("model") or None,
         effort=options.get("effort", ""), on_model=models.append, **({"skills": skills} if skills else {}))
     try:
         result = json.loads(raw)
@@ -60,10 +62,12 @@ def _pieces(text):
 
 
 def answer_question(*, cwd, resolve_project, records, question, summary, options=None, interactive=None,
-                    want_title=False, cancelled=None):
+                    want_title=False, cancelled=None, progress=None):
     """Reduce oversized histories without discarding distant exchanges or opening other branches."""
     history = "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records)
     while len(history) > _CONTEXT_LIMIT:
+        if progress:
+            progress(dict(label="正在整理上下文"))
         notes = [_call(cwd, _REDUCE, piece, options=options, interactive=interactive,
                        cancelled=cancelled, apply_skills=False)[0]
                  for piece in _pieces(history)]
@@ -79,4 +83,4 @@ def answer_question(*, cwd, resolve_project, records, question, summary, options
     else:
         instruction, body = _ASK, history + "\n当前问题\n" + question
     return _call(project or cwd, instruction, body, options=options, interactive=interactive,
-                 cancelled=cancelled, want_title=want_title and not summary)
+                 cancelled=cancelled, progress=progress, want_title=want_title and not summary)

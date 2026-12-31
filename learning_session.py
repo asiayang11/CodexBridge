@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 
 import transport
+from learning_status import TurnStatus
 
 
 def _catalog(client, cwd):
@@ -30,12 +31,14 @@ def list_skills(cwd):
         return [info for info, _ in _catalog(client, cwd).values()]
 
 
-def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=(), cancelled=None):
+def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=(), cancelled=None, progress=None):
     if cancelled is not None and cancelled.is_set():
         raise RuntimeError("已停止生成")
     cwd = str(Path(cwd).resolve())
     with transport._connect(1800, cwd, experimental=True, cancelled=cancelled) as (client, _):
         client.interactive = interactive
+        status = TurnStatus(progress)
+        client.on_event = status
         params = dict(cwd=cwd, ephemeral=True)
         if model or effort:
             model, effort = transport._selection(client, model, effort, False)
@@ -58,6 +61,10 @@ def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=(),
         if effort:
             request["effort"] = effort
         turn = client.call("turn/start", request)["turn"]
+        if turn.get("status") == "failed":
+            status("turn/completed", dict(turn=turn))
+            raise RuntimeError("Codex 无法开始这轮回答")
+        status.update("正在处理")
         if result.get("model"):
             on_model(result["model"])
         try:
