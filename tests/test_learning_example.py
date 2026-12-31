@@ -6,7 +6,7 @@ import unittest
 
 class LearningExample(unittest.TestCase):
     def test_onlineps_lesson(self):
-        path = Path(__file__).parent / "examples" / "onlineps.json"
+        path = Path(__file__).resolve().parents[1] / "examples" / "onlineps.json"
         lesson = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(set(lesson), {"name", "nodes"})
         self.assertIn("OnlinePS", lesson["name"])

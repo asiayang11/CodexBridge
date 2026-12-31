@@ -1,4 +1,4 @@
-// Run with node test_learning_splitter.js. Simulate input on a narrow or wide reader.
+// Run with node tests/test_learning_splitter.js. Simulate input on a narrow or wide reader.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm');
 const values=new Map();
@@ -16,7 +16,7 @@ const env=vm.createContext({
     removeItem:key=>values.delete(key)
   }
 });
-vm.runInContext(fs.readFileSync(__dirname+'/desktop/learning/splitter.js','utf8'),env);
+vm.runInContext(fs.readFileSync(__dirname+'/../desktop/learning/splitter.js','utf8'),env);
 const classes=new Set(['learn-map']), attrs={};
 const aside={
   style:{},

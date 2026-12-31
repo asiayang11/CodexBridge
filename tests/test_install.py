@@ -11,6 +11,21 @@ from desktop import VERSION, workspace_profile
 
 
 class Packaging(unittest.TestCase):
+    def test_shipped_packages_are_complete_and_do_not_import_each_other(self):
+        import ast
+        for package, other in (("learning", "collaboration"), ("collaboration", "learning")):
+            for path in (install.ROOT / package).glob("*.py"):
+                self.assertIn(str(path.relative_to(install.ROOT)), install.FILES)
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                    if isinstance(node, ast.Import):
+                        names = [alias.name for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom) and not node.level:
+                        names = [node.module]
+                    else:
+                        continue
+                    for name in names:
+                        self.assertNotIn(name.split(".")[0], (other, "desktop_api", "desktop"), path)
+
     def test_every_desktop_asset_ships_exactly_once(self):
         assets = {str(path.relative_to(install.ROOT)) for path in (install.ROOT / "desktop").rglob("*")
                   if path.suffix in (".js", ".css")}

@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const board=vm.createContext({});
-vm.runInContext(fs.readFileSync(__dirname+'/desktop/board.js','utf8'),board);
+vm.runInContext(fs.readFileSync(__dirname+'/../desktop/board.js','utf8'),board);
 
 const first={rev:'one', get archives(){throw Error('should not walk history');}};
 const second={rev:'two'};

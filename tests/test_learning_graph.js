@@ -1,9 +1,9 @@
-// Run with node test_learning_graph.js. Only synthetic conversations are used.
+// Run with node tests/test_learning_graph.js. Only synthetic conversations are used.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm');
 const graph=vm.createContext({});
 for(const file of ['ui','learning/transcript','learning/library','learning/reader','learning/graph']){
-  vm.runInContext(fs.readFileSync(__dirname+'/desktop/'+file+'.js','utf8'),graph);
+  vm.runInContext(fs.readFileSync(__dirname+'/../desktop/'+file+'.js','utf8'),graph);
 }
 
 function sample(parents){
