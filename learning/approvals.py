@@ -3,7 +3,7 @@ from copy import deepcopy
 from secrets import token_hex
 from threading import Event, Lock
 
-from bridge import require
+from workspace import require
 
 _COMMAND = "item/commandExecution/requestApproval"
 _FILES = "item/fileChange/requestApproval"

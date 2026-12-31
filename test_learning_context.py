@@ -3,7 +3,7 @@ import json
 import unittest
 from copy import deepcopy
 
-from learning_context import build_context, subtree_size
+from learning.context import build_context, subtree_size
 
 
 def turn(key, *, kind="ask", status="done"):

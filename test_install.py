@@ -54,7 +54,7 @@ class Packaging(unittest.TestCase):
                     self.assertEqual((runtime/name).read_bytes(), (install.ROOT/name).read_bytes(), name)
                 # Ensure imports resolve exclusively against the shipped bridge and stdlib.
                 subprocess.run([install.sys.executable, "-B", "-E", "-S", "-c",
-                                "import desktop, learning, learning_approvals, learning_session; desktop.assets()"],
+                                "import desktop, space_cli; desktop.assets()"],
                                cwd=runtime, check=True)
                 main.write_text("old version")
                 install.install(app)

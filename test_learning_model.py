@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import learning_model
+from learning import model
 
 
 class LearningModel(unittest.TestCase):
@@ -23,12 +23,12 @@ class LearningModel(unittest.TestCase):
         return json.dumps({"answer": "学习笔记"})
 
     def ask(self, project=None, summary=False, history="来源"):
-        return learning_model.answer_question(cwd=self.cwd, resolve_project=(lambda: project) if project else None,
+        return model.answer_question(cwd=self.cwd, resolve_project=(lambda: project) if project else None,
                                               records=[{"answer": history}],
                                               question="只总结例子" if summary else "继续", summary=summary)
 
     def test_native_policy_on_all_turns(self):
-        with patch("learning_session.ask", self.fake):
+        with patch("learning.session.ask", self.fake):
             self.assertEqual(self.ask(), ("学习笔记", "actual"))
             self.ask(self.project)
             self.ask(self.project, summary=True)
@@ -41,7 +41,7 @@ class LearningModel(unittest.TestCase):
 
     def test_oversized_answer_includes_first_middle_and_last(self):
         history = "开头" + "一" * 49000 + "中间" + "二" * 49000 + "末尾"
-        with patch("learning_session.ask", self.fake):
+        with patch("learning.session.ask", self.fake):
             self.ask(self.project, history=history)
         self.assertEqual(len(self.calls), 4)
         for c, marker in zip(self.calls, ["开头", "中间", "末尾"]):
@@ -52,10 +52,10 @@ class LearningModel(unittest.TestCase):
 
     def test_user_model_on_all_turns_and_skills_only_on_final_answer(self):
         options = dict(model="chosen", effort="high", skills=[dict(id="x", name="explain")])
-        with patch("learning_session.ask", self.fake):
+        with patch("learning.session.ask", self.fake):
             for summary in (True, False):
                 self.calls.clear()
-                result = learning_model.answer_question(cwd=self.cwd, resolve_project=None,
+                result = model.answer_question(cwd=self.cwd, resolve_project=None,
                     records=[{"answer": "开头" + "x" * 49000}], question="讲清楚", summary=summary, options=options)
                 self.assertEqual(result[1], "actual")
                 self.assertEqual(len(self.calls), 3)
@@ -64,17 +64,17 @@ class LearningModel(unittest.TestCase):
                 self.assertEqual(self.calls[-1]["skills"], ["x"])
 
     def test_title_is_requested_with_the_answer_only(self):
-        with patch("learning_session.ask", return_value='{"title":"向量更新","answer":"正文"}') as ask:
-            result = learning_model.answer_question(cwd=self.cwd, resolve_project=None, records=[],
+        with patch("learning.session.ask", return_value='{"title":"向量更新","answer":"正文"}') as ask:
+            result = model.answer_question(cwd=self.cwd, resolve_project=None, records=[],
                 question="为什么向量会变？", summary=False, want_title=True)
             self.assertEqual(result, ("正文", "", "向量更新"))
             self.assertEqual(ask.call_count, 1)
             self.assertEqual(set(ask.call_args.kwargs["schema"]["required"]), {"title", "answer"})
-        with patch("learning_session.ask", self.fake):
+        with patch("learning.session.ask", self.fake):
             self.ask(summary=True)
             self.assertNotIn("title", self.calls[-1]["schema"]["properties"])
 
     def test_invalid_answer(self):
         for invalid in ("not json", "[]", '{"answer":""}', '{"answer":42}'):
-            with patch("learning_session.ask", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):
+            with patch("learning.session.ask", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):
                 self.ask()

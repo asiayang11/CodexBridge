@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 
 import transport
-from learning_status import TurnStatus
+from learning.status import TurnStatus
 
 
 def _catalog(client, cwd):

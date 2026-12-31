@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from time import sleep
 from unittest import TestCase
 
-from learning_approvals import Approvals
+from learning.approvals import Approvals
 
 
 class ApprovalTest(TestCase):

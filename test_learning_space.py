@@ -3,8 +3,8 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from learning_context import build_context
-from learning_space import Notebooks, branch, delete_branch, example_space, new_space, turn
+from learning.context import build_context
+from learning.space import Notebooks, branch, delete_branch, example_space, new_space, turn
 
 
 class LearningStorage(unittest.TestCase):

@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 import uuid
 
-from bridge import atomic, require, timestamp
-from learning_context import _subtree
+from workspace import atomic, require, timestamp
+from learning.context import _subtree
 
 
 def _id():
@@ -90,7 +90,7 @@ def turn(question, *, answer="", summary=False, scope=0):
 
 
 def example_space():
-    source = Path(__file__).parent / "examples" / "onlineps.json"
+    source = Path(__file__).resolve().parents[1] / "examples" / "onlineps.json"
     sample = json.loads(source.read_text(encoding="utf-8"))
     space = new_space(sample["name"])
     space["example"] = True

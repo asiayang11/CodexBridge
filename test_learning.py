@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from desktop_api import Dashboard
-from learning_space import turn
+from learning.space import turn
 
 
 class LearningAPI(unittest.TestCase):

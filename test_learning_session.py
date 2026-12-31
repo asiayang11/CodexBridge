@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-import learning_session
+from learning import session
 import transport
 
 
@@ -19,7 +19,7 @@ class StandardSession(TestCase):
             listing = dict(data=[dict(cwd=cwd, skills=[repo, plugin])])
             client.call.return_value = listing
             project, = transport.list_skills(cwd)
-            shared, extra = learning_session.list_skills(cwd)
+            shared, extra = session.list_skills(cwd)
             self.assertEqual(project, shared)
             self.assertEqual(extra["scope"], "plugin")
             self.assertNotIn("path", extra)
@@ -31,7 +31,7 @@ class StandardSession(TestCase):
                 listing,
             ]
             with self.assertRaisesRegex(RuntimeError, "技能已停用"):
-                learning_session.ask(cwd=cwd, prompt="Q", schema={}, model=None, effort="",
+                session.ask(cwd=cwd, prompt="Q", schema={}, model=None, effort="",
                                      on_model=Mock(), interactive=Mock(), skills=[extra["id"]])
             self.assertEqual(client.call.call_args.args[0], "skills/list")
 
@@ -50,11 +50,11 @@ class StandardSession(TestCase):
                 yield client, {}
 
             with patch("transport._connect", connect):
-                choices = learning_session.list_skills(cwd)
+                choices = session.list_skills(cwd)
                 self.assertEqual([x["name"] for x in choices], ["explain"])
                 self.assertNotIn("path", choices[0])
                 callback = Mock()
-                learning_session.ask(cwd=cwd, prompt="Q", schema={}, model=None, effort="",
+                session.ask(cwd=cwd, prompt="Q", schema={}, model=None, effort="",
                                      on_model=Mock(), interactive=callback, skills=[choices[0]["id"]])
                 self.assertIs(client.interactive, callback)
                 self.assertEqual(client.call.call_args_list[1].args,

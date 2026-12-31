@@ -3,35 +3,21 @@ import argparse
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import uuid
 
 import panel
 import projects
 import transport
+from workspace import atomic, require, timestamp
 
 BASE = Path(__file__).resolve().parent
 BUSY = {"planning", "running"}
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def atomic(path, body):
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf8", delete=False) as f:
-        f.write(body)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(f.name, path)
 
 
 def read_state(base, *, spaces=False):
@@ -76,10 +62,6 @@ def all_features(base, data, *, spaces=False):
             # a later task cannot take over a previous project's conversation.
             for archive in item.get("archives", []):
                 yield name + "（历史）", archive
-
-
-def timestamp():
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def log(task, text):

@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import uuid
 
 import bridge
-from bridge import require
+from learning.service import Learning
+from workspace import require
 import transport
 
 SPACE_HOME = Path.home() / "Library/Application Support/CodexBridge"
@@ -277,7 +278,6 @@ class Dashboard:
         self.coord = Coordinator(self, converse)
         from planning import Planner
         self.planner = Planner(self, planner)
-        from learning import Learning
         self.learning = Learning(self.base, lambda: _catalog(self._catalog), learner, skills)
 
     def launch(self, args, jobs, batch=None):

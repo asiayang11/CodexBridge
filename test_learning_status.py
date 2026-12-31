@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from desktop_api import Dashboard
-from learning_status import LearningError, TurnStatus
+from learning.status import LearningError, TurnStatus
 
 
 SERVER = r'''

@@ -6,13 +6,13 @@ import re
 from pathlib import Path
 from threading import Event, Lock
 
-import learning_session
-from learning_approvals import Approvals
-from bridge import require, timestamp
-from learning_context import build_context
-from learning_model import answer_question
-from learning_space import Notebooks, branch, delete_branch, example_space, new_space, preview_title, turn
-from learning_status import LearningError
+from learning import session
+from learning.approvals import Approvals
+from workspace import require, timestamp
+from learning.context import build_context
+from learning.model import answer_question
+from learning.space import Notebooks, branch, delete_branch, example_space, new_space, preview_title, turn
+from learning.status import LearningError
 
 
 def _text(value, limit=80, *, empty=False):
@@ -60,7 +60,7 @@ class Learning:
         self.books = Notebooks(base)
         self.catalog = catalog
         self.answer = answer or answer_question
-        self.skills = skills or learning_session.list_skills
+        self.skills = skills or session.list_skills
         self.approvals = Approvals()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="learning")
         self.lock = Lock()

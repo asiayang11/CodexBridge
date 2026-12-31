@@ -10,7 +10,7 @@ import uuid
 
 from desktop import Launcher
 from desktop_api import Dashboard
-from learning_status import LearningError, TurnStatus
+from learning.status import LearningError, TurnStatus
 
 
 def fixtures(base):

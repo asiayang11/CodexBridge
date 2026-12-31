@@ -2,7 +2,7 @@
 import json
 import re
 
-import learning_session
+from learning import session
 
 _SCHEMA = dict(type="object", properties={"answer": {"type": "string"}},
                required=["answer"], additionalProperties=False)
@@ -33,7 +33,7 @@ def _call(cwd, instruction, body, *, interactive, cancelled, options=None, apply
     schema = _TITLED_SCHEMA if want_title else _SCHEMA
     if want_title:
         instruction += "\n" + _TITLE
-    raw = learning_session.ask(
+    raw = session.ask(
         cwd=str(cwd), prompt="\n".join([_RULES, instruction, body]),
         schema=schema, interactive=interactive, cancelled=cancelled, progress=progress,
         model=options.get("model") or None,
