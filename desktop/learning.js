@@ -117,6 +117,9 @@ function learningEntry(m,index,expanded,waiting){
   if(m.status==='pending'){
     const status=waiting?'等待确认，请查看输入框上方的请求。':(summary?'正在整理总结':'正在回答')+'，可以先读其他分支。';
     content=`<p class="thinking learn-pending" role="status">${status}</p>`;
+  }else if(m.status==='stopped'){
+    content=`<div class="row learn-stopped"><small role="status">已停止生成</small>
+      ${learnButton('retry','重试','refresh','link',m.id)}</div>`;
   }else if(m.status==='error'){
     content=`<div class="learn-error" role="alert"><p class="red">${esc(m.error)||'暂时无法回答'}</p>
       ${learnButton('retry','重试','refresh','light',m.id)}</div>`;
@@ -369,6 +372,46 @@ function learningReader({main,get,rpc,notify,tools}){
     selection=null;
     return flush();
   }
+  function refresh(next){
+    if(!next.nodes[node.id])return open(next);
+    const latest=learningIndex(next);
+    const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
+    learningApprovals(get('#learn-approvals'),next,node,rpc,notify);
+    if(![...index.pending].some(changedStatus)){
+      space.approvals=next.approvals;
+      return;
+    }
+    const changed=index.pending.has(node.id)&&changedStatus(node.id);
+    // Keep the current local cursor. Reading progress may still be queued for saving.
+    for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
+    space=next;index=latest;node=space.nodes[node.id];
+    get('.learn-tree').innerHTML=learningOutline(index,node.id);
+    graph.update(space,node.id);
+    if(!get('#learn-node-title'))showTitle();
+    if(changed){
+      const view=get('#learn-scroll'), pos=view.scrollTop;
+      get('#learn-log').innerHTML=transcript();
+      view.scrollTop=pos;
+    }
+    controls();
+  }
+  async function stop(button){
+    const message=node.messages.at(-1);
+    if(message?.status!=='pending')return;
+    clearTimeout(timer);
+    const mark=++revision;
+    button.disabled=true;
+    try{
+      await rpc({op:'learningStop',space:space.id,node:node.id,message:message.id});
+      const next=await rpc({op:'learningGet',space:space.id});
+      if(!live||mark!==revision)return;
+      refresh(next);
+      get('#learn-question').focus({preventScroll:true});
+    }finally{
+      button.disabled=false;
+      if(live&&mark===revision)poll();
+    }
+  }
   function poll(){
     clearTimeout(timer);
     if(!live||!index.pending.size)return;
@@ -377,26 +420,7 @@ function learningReader({main,get,rpc,notify,tools}){
       try{
         const next=await rpc({op:'learningGet',space:space.id});
         if(!live||mark!==revision)return;
-        space.approvals=next.approvals;
-        learningApprovals(get('#learn-approvals'),space,node,rpc,notify);
-        const latest=learningIndex(next);
-        const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
-        if([...index.pending].some(changedStatus)){
-          const changed=index.pending.has(node.id)&&changedStatus(node.id);
-          // Keep the current local cursor. Reading progress may still be queued for saving.
-          for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
-          space=next;index=latest;node=space.nodes[node.id];
-          get('.learn-tree').innerHTML=learningOutline(index,node.id);
-          graph.update(space,node.id);
-          if(!get('#learn-node-title'))showTitle();
-          if(!changed)controls();
-          if(changed){
-            const view=get('#learn-scroll'), pos=view.scrollTop;
-            get('#learn-log').innerHTML=transcript();
-            view.scrollTop=pos;
-            controls();
-          }
-        }
+        refresh(next);
       }catch(e){
         if(live&&mark===revision)notify(e.message,true);
       }
@@ -420,6 +444,8 @@ function learningReader({main,get,rpc,notify,tools}){
     summary.disabled=!!fork||pending||!node.messages.some(m=>m.status==='done');
     for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
     const send=get('[data-learn="send"]'), target=get('#learn-target');
+    get('[data-learn="stop"]').hidden=!pending;
+    send.hidden=pending&&!fork;
     send.disabled=(!fork&&pending)||!input.value.trim();
     send.setAttribute('aria-label',mode==='branch'||fork?'新建分支并发送':mode==='summary'?'总结':'发送');
     target.hidden=!!fork||mode==='summary'||!latestAnswer(node);
@@ -538,6 +564,9 @@ function learningReader({main,get,rpc,notify,tools}){
                   <option value="stay">本会话</option><option value="branch">新分支</option>
                 </select>
                 ${learnButton('send','','send','primary send','','Enter 发送 · Shift + Enter 换行')}
+                <button type="button" class="primary send" data-learn="stop" title="停止生成" aria-label="停止生成" hidden>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>
+                </button>
               </div>
             </div>
           </div>
@@ -716,6 +745,7 @@ function learningReader({main,get,rpc,notify,tools}){
         case 'source':return navigate(node.parent,node.anchor);
         case 'fork':return startFork(id);
         case 'cancel-fork':return cancelFork();
+        case 'stop':return stop(button);
         case 'send':case 'summary':case 'retry':return submit(learn,id);
       }
     },

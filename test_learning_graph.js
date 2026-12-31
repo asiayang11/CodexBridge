@@ -85,6 +85,15 @@ for(const rendered of [graph.learningGraphMarkup(map,space,'0'),graph.learningOu
 }
 console.log('PASS · node titles and escaping');
 
+space.nodes[5].messages[0].status='stopped';
+assert.match(graph.learningGraphMarkup(map,space,'5'),/已停止生成/);
+const stopped=graph.learningEntry({id:'paused',status:'stopped',question:'保留问题'},
+  {anchors:new Map()},new Set());
+assert.match(stopped,/保留问题/);
+assert.match(stopped,/已停止生成/);
+assert.match(stopped,/data-learn="retry"/);
+assert.doesNotMatch(stopped,/data-answer|data-learn="fork"|role="alert"/);
+
 // Questions and answers share safe Markdown, while each role keeps its own presentation.
 const entry=graph.learningEntry({
   id:'message',status:'done',kind:'ask',created:'2026-12-31T15:20:00+08:00',

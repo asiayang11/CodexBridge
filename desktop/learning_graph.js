@@ -35,7 +35,8 @@ function learningGraphMarkup(layout,space,current){
     const done=messages.some(m=>m.status==='done');
     const count=messages.filter(m=>m.kind==='ask').length;
     const state=messages.at(-1)?.status;
-    const status=waiting.has(id)?'等待确认':state==='pending'?'回答中':state==='error'?'回答失败':count?count+' 个问题':'待提问';
+    const status=waiting.has(id)?'等待确认':state==='pending'?'回答中':state==='error'?'回答失败':
+      state==='stopped'?'已停止生成':count?count+' 个问题':'待提问';
     const info=(parent?'':'主线 · ')+status;
     cards.push(`<div class="lg-card" style="left:${x}px;top:${y}px">
       <button type="button" data-learn="node" data-id="${esc(id)}" aria-current="${id===current}"
