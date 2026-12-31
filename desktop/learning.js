@@ -3,6 +3,7 @@ function learningMarkdown(source){
   const inline=s=>esc(s).replace(/`([^`]+)`|\*\*([^*]+)\*\*/g,
     (_,code,strong)=>code?'<code>'+code+'</code>':'<strong>'+strong+'</strong>');
   const rows=source.split(/\r?\n/), html=[];
+  const numbered=/^\s*(\d{1,6})[.)]\s+(.+)$/;
   const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
   for(let i=0;i<rows.length;){
     const line=rows[i++], trimmed=line.trim();
@@ -19,6 +20,17 @@ function learningMarkdown(source){
       i++;
       while(i<rows.length&&rows[i].includes('|'))html.push(row(rows[i++],'td'));
       html.push('</tbody></table></div>');continue;
+    }
+    if(numbered.test(line)){
+      html.push('<ol>');
+      let item=numbered.exec(line);
+      while(item){
+        html.push('<li value="'+item[1]+'">'+inline(item[2])+'</li>');
+        item=numbered.exec(rows[i]);
+        if(item)i++;
+      }
+      html.push('</ol>');
+      continue;
     }
     if(/^#{1,6} /.test(line))html.push('<h3>'+inline(line.replace(/^#+ +/,''))+'</h3>');
     else if(/^> /.test(line))html.push('<blockquote>'+inline(line.slice(2))+'</blockquote>');
@@ -91,6 +103,14 @@ function learningChild(n,expanded){
   </div>`;
 }
 
+function learningCopy(message,role){
+  const label=role==='question'?'复制问题':'复制回答';
+  return `<button type="button" class="mini" title="${label}" aria-label="${label}" data-learn="copy-${role}" data-id="${esc(message.id)}">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+      <rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2"/>
+    </svg></button>`;
+}
+
 function learningEntry(m,index,expanded,waiting){
   const summary=m.kind==='summary', children=index.anchors.get(m.id)||[];
   let content;
@@ -101,17 +121,26 @@ function learningEntry(m,index,expanded,waiting){
     content=`<div class="learn-error" role="alert"><p class="red">${esc(m.error)||'暂时无法回答'}</p>
       ${learnButton('retry','重试','refresh','light',m.id)}</div>`;
   }else{
-    content=`<div class="learn-answer" data-answer="${esc(m.id)}">${learningMarkdown(m.answer)}</div>
+    content=`<div class="learn-answer learn-message" aria-label="Codex 回复" data-answer="${esc(m.id)}">${learningMarkdown(m.answer)}</div>
       <div class="row learn-entry-tools">
+        ${learningCopy(m,'answer')}
         ${learnButton('fork','分支追问','branch','link',m.id,'可先选中回答中的一段文字')}
         ${m.model?`<small>${esc(receiptLabel({actual:m.model,requested:m.options?.model,requestedEffort:m.options?.effort}))}</small>`:''}
         ${(m.options?.skills||[]).map(s=>`<small>$${esc(s.name)}</small>`).join('')}
       </div>
       ${children.length?`<div class="learn-children">${children.map(n=>learningChild(n,expanded)).join('')}</div>`:''}`;
   }
+  const question=m.question||(summary?'总结当前会话和全部子分支':'');
   return `<article class="learn-entry" data-message="${esc(m.id)}">
+    <div class="learn-user-wrap">
+      <div class="learn-user learn-message" aria-label="我的提问">${learningMarkdown(question)}</div>
+      <div class="learn-user-actions">
+        ${m.created?`<time datetime="${esc(m.created)}">${esc(m.created.slice(11,16))}</time>`:''}
+        ${learningCopy(m,'question')}
+      </div>
+    </div>
     ${summary?`<small class="learn-scope">${icon('spark',14)}分支总结 · ${m.scope?'包含 '+esc(m.scope)+' 个子分支':'仅当前会话'}</small>`:''}
-    <h2>${esc(m.question)||(summary?'总结当前会话和全部子分支':'')}</h2>${content}
+    ${content}
   </article>`;
 }
 
@@ -662,6 +691,12 @@ function learningReader({main,get,rpc,notify,tools}){
     action(learn,id,button){
       if(!live)return;
       switch(learn){
+        case 'copy-question':case 'copy-answer':{
+          const message=node.messages.find(m=>m.id===id);
+          const text=learn==='copy-question'?message.question:message.answer;
+          return main.ownerDocument.defaultView.navigator.clipboard.writeText(text)
+            .then(()=>notify('已复制')).catch(()=>notify('未能访问剪贴板，请选中文字复制',true));
+        }
         case 'rename-node':return editTitle();
         case 'save-node-title':return saveTitle();
         case 'cancel-node-title':return cancelTitle();

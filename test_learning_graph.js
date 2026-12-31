@@ -84,3 +84,20 @@ for(const rendered of [graph.learningGraphMarkup(map,space,'0'),graph.learningOu
   assert(!rendered.includes('<b>'));
 }
 console.log('PASS · node titles and escaping');
+
+// Questions and answers share safe Markdown, while each role keeps its own presentation.
+const entry=graph.learningEntry({
+  id:'message',status:'done',kind:'ask',created:'2026-12-31T15:20:00+08:00',
+  question:'1. 第一个问题\n2. <img src=x>\n3. **第三个问题**',
+  answer:'第一段\n~~~sql\nselect 1\n~~~\n字段|说明\n---|---\nx|值'
+},{anchors:new Map()},new Set());
+assert.match(entry,/class="learn-user learn-message"/);
+assert.match(entry,/class="learn-answer learn-message"/);
+assert.equal(entry.match(/<li value=/g).length,3);
+assert(!entry.includes('<img')&&entry.includes('&lt;img src=x&gt;'));
+assert(entry.includes('15:20')&&entry.includes('<pre>select 1</pre>')&&entry.includes('<table>'));
+for(const state of ['pending','error']){
+  const html=graph.learningEntry({id:'x',question:'问题',status:state},{anchors:new Map()},new Set());
+  assert(html.includes('learn-user learn-message')&&!html.includes('learn-answer learn-message'));
+}
+console.log('PASS · chat roles / numbered questions / escaped markup / wide blocks');

@@ -1,27 +1,43 @@
-/* Reading is the primary surface. Keep questions, answers and child links together. */
-.learn-entry{padding:26px 0;overflow-wrap:anywhere}
-.learn-entry+.learn-entry{border-top:1px solid var(--hair)}
-.learn-entry h2{display:block;font-size:18px;line-height:1.55;font-weight:610;white-space:pre-wrap;margin-bottom:14px;user-select:text}
-.learn-answer{cursor:text;user-select:text;font-size:15px;line-height:1.8}
-.learn-answer p,.learn-answer div.learn-point{font-size:inherit;line-height:inherit;color:var(--ink);white-space:pre-wrap}
-.learn-answer>*+*{margin-top:10px}
-.learn-answer h3{font-size:16px;margin-top:18px}
-.learn-answer strong{font-weight:620}
-.learn-answer code,.learn-answer pre{font:13px/1.65 ui-monospace,Menlo,monospace}
-.learn-answer code{display:inline;padding:2px 5px}
-.learn-answer pre,.learn-table{overflow:auto;overscroll-behavior:contain}
-.learn-answer pre{padding:12px 15px;background:var(--sub);border-radius:10px}
-.learn-answer hr{border:none;border-top:1px solid var(--hair)}
-.learn-answer blockquote{border-left:3px solid var(--hair);padding-left:12px;margin-inline:0;color:var(--muted)}
-.learn-answer table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
-.learn-answer th,.learn-answer td{padding:6px 10px;border:1px solid var(--hair);min-width:5em}
-.learn-answer th{background:var(--sub);font-weight:550}
+/* Use the same two message roles in the main conversation and every branch. */
+.learn-entry{padding:22px 0;overflow-wrap:anywhere}
+.learn-message{cursor:text;user-select:text;font-size:14px;line-height:1.62;text-align:left}
+.learn-message p,.learn-message div.learn-point{font:inherit;color:inherit;white-space:pre-wrap}
+.learn-message>*{margin:0}
+.learn-message>*+*{margin-top:12px}
+.learn-message ol{padding-left:1.75em}
+.learn-message li{padding-left:.15em}
+.learn-message li+li{margin-top:5px}
+.learn-message li::marker,.learn-message strong{font-weight:620}
+.learn-message h3{font-size:16px}
+.learn-message code,.learn-message pre{font:13px/1.65 ui-monospace,Menlo,monospace}
+.learn-message code{display:inline;padding:2px 5px;border-radius:5px;background:var(--hover)}
+.learn-user-wrap{width:fit-content;max-width:70%;margin:0 0 14px auto}
+.learn-user{background:#e7f3ff;color:#10294b;padding:11px 18px;border-radius:22px}
+.learn-user>*+*{margin-top:6px}
+.learn-user-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-height:32px;
+  color:var(--muted);font-size:12px;opacity:0;transition:opacity .12s}
+.learn-user-wrap:is(:hover,:focus-within) .learn-user-actions{opacity:1}
+.learn-answer{color:var(--ink);background:transparent}
+@container reader (max-width:600px){.learn-user-wrap{max-width:82%}.learn-user{padding:10px 15px;border-radius:19px}}
+@media(hover:none){.learn-user-actions{opacity:1}}
+/* Only the horizontal axis belongs to a wide block. Vertical wheel gestures go to the conversation. */
+.learn-entry pre,.learn-table{max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;overscroll-behavior-y:auto}
+.learn-message pre{padding:12px 15px;background:var(--sub);border-radius:10px}
+.learn-message hr{border:none;border-top:1px solid var(--hair)}
+.learn-message blockquote{border-left:3px solid var(--hair);padding-left:12px;margin-inline:0;color:var(--muted)}
+.learn-message table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+.learn-message th,.learn-message td{padding:6px 10px;border:1px solid var(--hair);min-width:5em}
+.learn-message th{background:var(--sub);font-weight:550}
+.learn-user :is(pre,code,th){background:#10294b0d}
+.learn-user :is(th,td,blockquote){border-color:#10294b38;color:inherit}
 .learn-point{position:relative;padding-left:19px}
 .learn-point+.learn-point{margin-top:4px}
 .learn-point:before{content:"";position:absolute;left:5px;top:.76em;width:4px;height:4px;background:currentColor;border-radius:50%}
 .learn-error,.learn-scope{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .learn-scope{color:var(--accent);font-size:12px;justify-content:start;margin-bottom:5px}
-.learn-entry-tools{margin:10px 0 0 -7px;flex-wrap:wrap}
+.learn-entry-tools{margin:10px 0 0 -6px;flex-wrap:wrap;gap:5px}
+.learn-entry-tools [data-learn=fork]{color:var(--muted);padding-inline:5px}
+.learn-entry-tools [data-learn=fork]:hover{color:var(--accent)}
 .learn-entry-tools small{font-size:12px}
 .learn-children{display:grid;margin:6px 0 0 2px;border-left:2px solid var(--hair);padding-left:8px}
 .learn-children button{height:auto;text-align:left;justify-content:start;line-height:1.55;overflow-wrap:anywhere;padding:5px 8px}
