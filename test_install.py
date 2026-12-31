@@ -41,8 +41,15 @@ class Packaging(unittest.TestCase):
                 self.assertTrue(install.owns(app))
                 main = app/"Contents/MacOS/CodexBridge"
                 subprocess.run(["/bin/bash","-n",str(main)], check=True)
+                info = plistlib.loads((app/"Contents/Info.plist").read_bytes())
+                self.assertEqual(info["CFBundleShortVersionString"], VERSION)
+                runtime = app/"Contents/Resources/bridge"
                 for name in install.FILES:
-                    self.assertTrue((app/"Contents/Resources/bridge"/name).is_file())
+                    self.assertEqual((runtime/name).read_bytes(), (install.ROOT/name).read_bytes(), name)
+                # Ensure imports resolve exclusively against the shipped bridge and stdlib.
+                subprocess.run([install.sys.executable, "-B", "-E", "-S", "-c",
+                                "import desktop, learning, learning_approvals, learning_session; desktop.assets()"],
+                               cwd=runtime, check=True)
                 main.write_text("old version")
                 install.install(app)
                 self.assertIn("desktop.py", main.read_text())
