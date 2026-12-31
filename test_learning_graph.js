@@ -110,3 +110,15 @@ for(const state of ['pending','error']){
   assert(html.includes('learn-user learn-message')&&!html.includes('learn-answer learn-message'));
 }
 console.log('PASS · chat roles / numbered questions / escaped markup / wide blocks');
+
+const branchTree=graph.learningIndex(sample([null,0,1,0,1,2])).tree;
+assert.deepEqual(Array.from(graph.learningDescendants(branchTree,'1')),['2','5','4']);
+assert.equal(graph.learningDescendants(branchTree,'3').length,0);
+assert.equal(graph.learningDescendants(graph.learningIndex(deep).tree,'1').length,14999);
+const removal=graph.learningDeletePrompt({name:'<svg>',count:3,parent:'<button>'});
+assert(!removal.includes('<svg>')&&!removal.includes('<button>'));
+assert.match(removal,/value="promote" checked/);
+assert.match(removal,/共 4 个会话/);
+assert.doesNotMatch(graph.learningDeletePrompt({name:'leaf',count:0}),/delete-mode/);
+assert.doesNotMatch(graph.learningDeletePrompt({name:'all',count:4,whole:true}),/delete-mode/);
+console.log('PASS · deletion scope / deep trees / safe defaults / escaped titles');

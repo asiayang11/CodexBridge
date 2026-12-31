@@ -197,3 +197,17 @@
 .learn-request .row{flex-wrap:wrap;gap:6px;margin-top:8px}
 .learn-request button{height:auto;white-space:normal;padding:7px 10px;text-align:left;overflow-wrap:anywhere}
 .learn-request input,.learn-request textarea{display:block;width:100%;margin-block:6px}
+
+button.learn-trash:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 8%,transparent)}
+dialog.learn-delete{width:min(430px,92%);border:1px solid var(--hair);border-radius:18px;padding:22px;
+  background:var(--bg);color:var(--ink);box-shadow:0 16px 56px #0002;overflow-wrap:anywhere}
+dialog.learn-delete::backdrop{background:#10152148}
+.learn-delete h2{display:block;font-size:17px;margin-bottom:16px}
+.learn-delete label{display:flex;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--hair);cursor:pointer}
+.learn-delete label+label,.learn-delete p{margin-top:10px}
+.learn-delete label:has(:checked){border-color:var(--accent);background:var(--tint)}
+.learn-delete input[type=radio]{flex:none;margin:3px 0 0;width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.learn-delete small{display:block;margin-top:3px}
+.learn-delete .actions{justify-content:flex-end;margin-top:20px}
+.learn-delete .learn-danger{color:white;background:#c0352d}
+.learn-delete .learn-danger:hover{background:#ab2b24}

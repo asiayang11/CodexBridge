@@ -147,6 +147,37 @@ function learningEntry(m,index,expanded,waiting){
   </article>`;
 }
 
+function learningTrash(action,label,id=''){
+  return `<button type="button" class="mini learn-trash" data-learn="${action}" data-id="${esc(id)}"
+    title="${label}" aria-label="${label}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6h18M9 6V3h6v3m-10 0 1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/>
+    </svg></button>`;
+}
+
+function learningDescendants(tree,id){
+  // Preorder makes all descendants contiguous, including unfinished conversations.
+  const start=tree.findIndex(row=>row.node.id===id), ids=[];
+  if(start<0)throw Error('找不到要删除的分支');
+  for(let i=start+1;i<tree.length&&tree[i].depth>tree[start].depth;i++)ids.push(tree[i].node.id);
+  return ids;
+}
+
+function learningDeletePrompt({name,count,parent,whole}){
+  const title=whole?'删除学习空间':'删除分支';
+  return `<h2 id="learn-delete-title">${title}「${esc(name)}」？</h2>
+    ${whole?`<p>将永久删除主线和全部 ${count} 个分支的学习记录。项目目录和工作文件会保留。</p>`:
+      count?`<label><input type="radio" name="delete-mode" value="promote" checked>
+        <span>只删除当前分支<small>保留全部 ${count} 个下级分支。直接子分支移到「${esc(parent)}」下，后续层级不变。</small></span></label>
+      <label><input type="radio" name="delete-mode" value="subtree">
+        <span>连同下级一起删除<small>删除当前分支和全部 ${count} 个下级分支，共 ${count+1} 个会话。</small></span></label>`:
+        '<p>将永久删除这个分支中的全部问答。</p>'}
+    <p>删除后无法恢复。</p>
+    <div class="actions">${learnButton('cancel-delete','取消','','light')}
+      ${learnButton('confirm-delete',whole?'删除空间':'删除分支','','learn-danger')}</div>`;
+}
+
 function learningLibrary(spaces,archive){
   const visible=spaces.filter(s=>!!s.archived===archive), archived=spaces.filter(s=>s.archived).length;
   const example=!archive&&!spaces.some(s=>s.example);
@@ -168,6 +199,7 @@ function learningLibrary(spaces,archive){
       ${archive?learnButton('restore','恢复','refresh','light',s.id):
         `<button data-learn="rename" class="mini" aria-label="重命名" title="重命名" data-id="${esc(s.id)}">${icon('edit')}</button>
          <button data-learn="archive" class="mini" aria-label="归档" title="归档" data-id="${esc(s.id)}">${icon('archive')}</button>`}
+      ${learningTrash('delete-space','删除学习空间',s.id)}
     </div>`).join('')}
     ${!visible.length&&!example?'<p class="empty">这里还没有学习空间</p>':''}
     ${example?`<div class="learn-example">
@@ -206,8 +238,36 @@ function learningForm(draft){
 
 function learningController({main,get,rpc,notify,execute}){
   const tools=createLearningTools({main,get,rpc,notify});
-  const reader=learningReader({main,get,rpc,notify,tools});
+  const reader=learningReader({main,get,rpc,notify,tools,askDelete});
   let mode='list', active=false, spaces=[], draft={}, opened='';
+  let deletion;
+  function cancelDelete(){
+    const dialog=get('dialog.learn-delete');
+    dialog?.close();dialog?.remove();deletion=null;
+  }
+  function askDelete(info,remove){
+    const dialog=main.ownerDocument.createElement('dialog');
+    dialog.className='learn-delete';
+    dialog.setAttribute('aria-labelledby','learn-delete-title');
+    dialog.innerHTML=learningDeletePrompt(info);
+    dialog.addEventListener('cancel',cancelDelete);
+    main.append(dialog);
+    deletion=remove;
+    dialog.showModal();
+    dialog.querySelector('[data-learn=cancel-delete]').focus();
+  }
+  async function deleteSpace(id){
+    const book=await rpc({op:'learningGet',space:id});
+    if(!active)return;
+    const nodes=Object.keys(book.nodes);
+    if(learningIndex(book).pending.size)throw Error('空间内还有会话正在回答，请先停止或等待完成');
+    askDelete({whole:true,name:book.name,count:nodes.length-1},async()=>{
+      await rpc({op:'learningDeleteSpace',space:id,name:book.name,nodes,confirm:true});
+      reader.forget(nodes);
+      await library(mode==='archived'&&spaces.filter(s=>s.archived).length>1);
+      notify('学习空间已删除');
+    });
+  }
   async function library(archive=false){
     const data=await rpc({op:'learningList'});
     if(!active)return;
@@ -253,6 +313,13 @@ function learningController({main,get,rpc,notify,execute}){
     switch(learn){
       case 'home':return home();
       case 'archived':return library(true);
+      case 'delete-space':return deleteSpace(id);
+      case 'cancel-delete':return cancelDelete();
+      case 'confirm-delete':{
+        const choice=get('.learn-delete input:checked')?.value||'subtree', remove=deletion;
+        cancelDelete();
+        return remove(choice);
+      }
       case 'rename':return editName(button,id);
       case 'save-name':{
         const name=get('#learn-title').value.trim();
@@ -319,10 +386,12 @@ function learningController({main,get,rpc,notify,execute}){
     },
     pause(){
       active=false;
+      cancelDelete();
       tools.destroy();
       if(mode==='reading')reader.pause();
     },
     escape(){
+      if(deletion){cancelDelete();return true;}
       if(tools.escape())return true;
       if(mode==='reading')return reader.escape();
       if(mode==='new'||get('#learn-title')){execute(home);return true;}
@@ -345,12 +414,16 @@ function learningDestination({fork,newBranch},text,anchor){
   return newBranch&&anchor?'branch':'stay';
 }
 
-function learningReader({main,get,rpc,notify,tools}){
+function learningReader({main,get,rpc,notify,tools,askDelete}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve(), mapView=true, folded=false;
   const graph=createLearningGraph(), splitter=createLearningSplitter();
   // Keep the main question intact while drafting a side question, even across tab switches.
   const drafts=new Map(), expanded=new Set();
+  function forget(ids){
+    for(const id of ids){drafts.delete(id);expanded.delete(id);}
+    if(!live&&node&&ids.includes(node.id))space=node=index=null;
+  }
   function draft(){
     if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null,newBranch:false,params:learningOptions(space.preferences)});
     return drafts.get(node.id);
@@ -478,7 +551,29 @@ function learningReader({main,get,rpc,notify,tools}){
   function heading(){
     const title=learningNodeTitle(space,node);
     return `<strong title="${esc(title)}">${esc(title)}</strong>
-      <button type="button" class="mini" data-learn="rename-node" aria-label="重命名会话" title="重命名会话">${icon('edit',15)}</button>`;
+      <button type="button" class="mini" data-learn="rename-node" aria-label="重命名会话" title="重命名会话">${icon('edit',15)}</button>
+      ${node.parent?learningTrash('delete-node','删除分支'):''}`;
+  }
+  function deleteNode(){
+    const {id,parent}=node, sid=space.id;
+    if(!parent)throw Error('主线只能随整个空间一起删除');
+    const descendants=learningDescendants(index.tree,id);
+    if([id,...descendants].some(key=>index.pending.has(key)))throw Error('分支内还有会话正在回答，请先停止或等待完成');
+    askDelete({name:node.title,count:descendants.length,parent:learningNodeTitle(space,space.nodes[parent])},async mode=>{
+      clearTimeout(timer);clearTimeout(saveTimer);
+      const mark=++revision;
+      try{
+        await saving;
+        const next=await rpc({op:'learningDeleteNode',space:sid,node:id,parent,mode,descendants,confirm:true});
+        forget(mode==='subtree'?[id,...descendants]:[id]);
+        if(!live||mark!==revision)return;
+        open(next,parent);
+        if(next.active!==parent)await save(node,true);
+        notify(mode==='promote'?'已删除当前分支，保留所有下级分支':'已删除 '+(descendants.length+1)+' 个分支');
+      }finally{
+        if(live&&mark===revision)poll();
+      }
+    });
   }
   function showTitle(){
     get('.learn-node-heading').innerHTML=heading();
@@ -716,7 +811,7 @@ function learningReader({main,get,rpc,notify,tools}){
     get('#learn-selection').innerHTML=learnButton('fork','引用选中内容追问','branch','light',selection.anchor);
   });
   return {
-    open,pause,
+    open,pause,forget,
     action(learn,id,button){
       if(!live)return;
       switch(learn){
@@ -726,6 +821,7 @@ function learningReader({main,get,rpc,notify,tools}){
           return main.ownerDocument.defaultView.navigator.clipboard.writeText(text)
             .then(()=>notify('已复制')).catch(()=>notify('未能访问剪贴板，请选中文字复制',true));
         }
+        case 'delete-node':return deleteNode();
         case 'rename-node':return editTitle();
         case 'save-node-title':return saveTitle();
         case 'cancel-node-title':return cancelTitle();
