@@ -3,7 +3,7 @@
 function createLearningTools({main,rpc,notify}){
   const doc=main.ownerDocument, win=doc.defaultView, root=main.getRootNode();
   const titles={model:'模型',effort:'推理强度',skills:'技能'};
-  const scopes={user:'个人',repo:'当前项目',system:'系统',admin:'组织'};
+  const scopes={user:'个人',repo:'当前项目',system:'系统',admin:'组织',plugin:'插件'};
   let host,input,options,panel,session,anchor,source,models,skills,token;
   let kind='',active=-1;
 
@@ -132,7 +132,7 @@ function createLearningTools({main,rpc,notify}){
       </div>
       ${picking&&!token?'<input class="tool-search" type="search" aria-label="搜索技能" placeholder="搜索技能，或在问题里输入 $" autocomplete="off">':''}
       <div class="tool-items" role="listbox" aria-label="${titles[key]}"></div>
-      ${picking?'<small class="tool-limit">只读学习，不支持写入或联网。列表仅含本机可用技能。</small>':''}`;
+      ${picking?'<small class="tool-limit">技能来自当前目录的 Codex 配置。联网和写入按 Codex 的权限策略执行。</small>':''}`;
     position();
     panel.showPopover();
     panel.querySelector('.tool-search')?.focus({preventScroll:true});
@@ -158,10 +158,6 @@ function createLearningTools({main,rpc,notify}){
     if(!skill)return;
     const index=options.skills.findIndex(s=>s.id===id);
     if(index<0){
-      if(options.skills.length>=4){
-        notify('每次最多选择 4 个技能，请先移除一个。',true);
-        return;
-      }
       options.skills.push({id,name:skill.name,scope:skill.scope});
     }else if(!token)options.skills.splice(index,1);
     const match=token;
@@ -258,10 +254,7 @@ function createLearningTools({main,rpc,notify}){
     win.addEventListener('resize',position,{signal});
     root.addEventListener('scroll',e=>{if(kind&&!panel.contains(e.target))position();},{capture:true,signal});
   }
-  function selection(summary=false){
-    if(summary&&options.skills.some(s=>s.scope==='repo')){
-      throw Error('总结只读取学习记录，请先移除项目技能。');
-    }
+  function selection(){
     const {model,effort,skills}=options;
     return {model,effort,skills:skills.map(({id,name})=>({id,name}))};
   }

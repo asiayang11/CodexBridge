@@ -154,11 +154,11 @@ function learningForm(draft){
       </div></div>
     </div>
     <div class="learn-project">
-      ${draft.options?`<label class="field">只读项目目录（可选）
+      ${draft.options?`<label class="field">关联项目目录（可选）
         <select id="learn-project"><option value="">不关联项目</option>
           ${draft.options.map((o,i)=>`<option value="${i}" ${draft.selected===String(i)?'selected':''}>${esc(o.name+' · '+o.root)}</option>`).join('')}
         </select></label>
-        <small>${draft.options.length?'学习时允许 Codex 只读分析所选目录。':'未找到可用目录，仍可直接学习。'}</small>`:
+        <small>${draft.options.length?'Codex 将在所选目录工作，按其权限和审批策略执行命令、联网或修改文件。':'未找到可用目录，仍可直接学习。'}</small>`:
         `${learnButton('project','关联项目','folder','light')}<small>可选，仅在需要结合本地代码学习时使用。</small>`}
     </div>
     <div class="actions">${learnButton('home','取消')}${learnButton('create','创建空间','','primary')}</div>
@@ -424,7 +424,7 @@ function learningReader({main,get,rpc,notify,tools}){
           </div>
           <div class="row learn-name"><h2 title="${esc(space.name)}">${esc(space.name)}</h2><i></i>
             <small>${index.tree.length} 个会话</small></div>
-          ${space.project?`<small title="${esc(space.project.root)}">${icon('folder',14)}${esc(space.project.name)} · 只读</small>`:''}
+          ${space.project?`<small title="${esc(space.project.root)}">${icon('folder',14)}${esc(space.project.name)}</small>`:''}
         </div>
         <div id="learn-graph"></div>
         <nav class="learn-tree" aria-label="分支树">${learningOutline(index,node.id)}</nav>
@@ -537,7 +537,7 @@ function learningReader({main,get,rpc,notify,tools}){
       }else request={...request,op:mode==='summary'?'learningSummary':'learningAsk',question};
     }else if(learn==='summary')request={...request,op:'learningSummary'};
     else request={...request,op:'learningRetry',message:id};
-    if(learn!=='retry')request.options=tools.selection(request.op==='learningSummary');
+    if(learn!=='retry')request.options=tools.selection();
     clearTimeout(timer);revision++;
     const input=get('#learn-question'),toolbar=get('#learn-tools');
     input.readOnly=true;toolbar.inert=true;
