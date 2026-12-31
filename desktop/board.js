@@ -11,6 +11,13 @@ function involved(f){
   return [...new Set([...Object.keys(f.tasks),...(f.planning?.candidates||[]).map(c=>c.target),
     ...(f.planning?.findings||[]).map(r=>r.target)])];
 }
+// The server's rev covers the entire feature, including every archived round.
+// Keep display order significant without serializing all that history on every tick.
+function sameFeatures(current,next){
+  const ids=Object.keys(current),incoming=Object.keys(next);
+  return ids.length===incoming.length&&ids.every((id,i)=>
+    id===incoming[i]&&current[id].rev&&current[id].rev===next[id].rev);
+}
 function collaborationController({root,get,rpc,notify,execute,main,context,layer,isBusy}){
   const all=s=>Array.from(root.querySelectorAll(s));
   let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',poll=0;
@@ -605,7 +612,7 @@ function collaborationController({root,get,rpc,notify,execute,main,context,layer
     if(!force&&(isBusy()||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
     if(!active||now!==epoch||(!force&&(isBusy()||(layer.childElementCount&&!get('.drawer')))))return;
-    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||
+    if(JSON.stringify(settings)!==JSON.stringify(reply.models)||!sameFeatures(features,reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||
        JSON.stringify(capabilities)!==JSON.stringify(reply.capabilities||[])||JSON.stringify(capabilityState)!==JSON.stringify(reply.capabilityState||{})){
       load(reply);render();
       if(get('.capability-detail'))syncCapability();
