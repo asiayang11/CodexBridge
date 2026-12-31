@@ -162,7 +162,7 @@ function createLearningTools({main,rpc,notify}){
         notify('每次最多选择 4 个技能，请先移除一个。',true);
         return;
       }
-      options.skills.push({id,name:skill.name});
+      options.skills.push({id,name:skill.name,scope:skill.scope});
     }else if(!token)options.skills.splice(index,1);
     const match=token;
     close();tags();
@@ -258,7 +258,14 @@ function createLearningTools({main,rpc,notify}){
     win.addEventListener('resize',position,{signal});
     root.addEventListener('scroll',e=>{if(kind&&!panel.contains(e.target))position();},{capture:true,signal});
   }
-  return {mount,destroy,escape(){
+  function selection(summary=false){
+    if(summary&&options.skills.some(s=>s.scope==='repo')){
+      throw Error('总结只读取学习记录，请先移除项目技能。');
+    }
+    const {model,effort,skills}=options;
+    return {model,effort,skills:skills.map(({id,name})=>({id,name}))};
+  }
+  return {mount,destroy,selection,escape(){
     const target=token?input:anchor;
     if(!close())return false;
     target.focus({preventScroll:true});

@@ -241,7 +241,7 @@ function learningController({main,get,rpc,notify,execute}){
       case 'create':{
         const name=get('#learn-name').value.trim(),question=get('#learn-first').value.trim();
         if(!name)throw Error('请填写空间名称');
-        await enter({op:'learningNew',name,project:selectedProject(),question,options:draft.params});
+        await enter({op:'learningNew',name,project:selectedProject(),question,options:tools.selection()});
         draft={};return;
       }
       case 'open':return enter({op:'learningGet',space:id});
@@ -537,10 +537,10 @@ function learningReader({main,get,rpc,notify,tools}){
       }else request={...request,op:mode==='summary'?'learningSummary':'learningAsk',question};
     }else if(learn==='summary')request={...request,op:'learningSummary'};
     else request={...request,op:'learningRetry',message:id};
-    if(learn!=='retry')request.options=draft().params;
+    if(learn!=='retry')request.options=tools.selection(request.op==='learningSummary');
     clearTimeout(timer);revision++;
-    const input=get('#learn-question');
-    input.readOnly=true;
+    const input=get('#learn-question'),toolbar=get('#learn-tools');
+    input.readOnly=true;toolbar.inert=true;
     try{
       await flush();
       const next=await rpc(request);
@@ -555,7 +555,7 @@ function learningReader({main,get,rpc,notify,tools}){
       if(!created){
         get('.learn-entry:last-child')?.scrollIntoView({block:'start'});
       }
-    }finally{input.readOnly=false;poll();}
+    }finally{input.readOnly=false;toolbar.inert=false;poll();}
   }
   function resetSelection(){
     selection=null;
