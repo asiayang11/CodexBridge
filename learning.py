@@ -4,7 +4,7 @@ import fcntl
 import math
 import re
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 
 import learning_session
 from learning_approvals import Approvals
@@ -63,6 +63,7 @@ class Learning:
         self.approvals = Approvals()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="learning")
         self.lock = Lock()
+        self.jobs = {}
         self.closed = False
 
     def close(self, wait):
@@ -175,6 +176,20 @@ class Learning:
 
         require("space" in req, "请选择学习空间")
         sid = _text(req.pop("space"))
+        if op == "learningStop":
+            _fields(req, "node", "message")
+            nid, mid = _text(req["node"]), _text(req["message"])
+            with self.lock, self.books.edit(sid) as book:
+                messages = _node(book, nid)["messages"]
+                require(messages and messages[-1]["id"] == mid and messages[-1]["status"] == "pending",
+                        "这轮回答已结束，请查看最新消息")
+                cancelled = self.jobs.get((sid, nid, mid))
+                require(cancelled is not None, "请在发起这轮回答的增强窗口中停止")
+                cancelled.set()
+                self.approvals.cancel(sid, nid, mid)
+                messages[-1]["status"] = "stopped"
+                book["updated"] = timestamp()
+            return book
         if op in ("learningRename", "learningRenameNode", "learningArchive", "learningPosition"):
             with self.books.edit(sid) as book:
                 if op == "learningRenameNode":
@@ -234,7 +249,7 @@ class Learning:
                     if op == "learningRetry":
                         messages = current["messages"]
                         old = next((m for m in messages if m["id"] == req["message"]), None)
-                        require(old and old["status"] == "error", "只能重试未完成的问题")
+                        require(old and old["status"] in ("error", "stopped"), "只能重试未完成的问题")
                         # Retry at the end so an earlier fork cannot inherit a later answer.
                         messages.remove(old)
                         options = old.get("options")
@@ -267,42 +282,56 @@ class Learning:
                     require(lease is not None, "学习任务重复")
                 # Only schedule after the snapshot has been published. Worker re-reads
                 # for completion, preserving navigation and concurrent sibling turns.
-                self.pool.submit(self._run, book["id"], nid, msg["id"], lease, book["project"],
+                key = (book["id"], nid, msg["id"])
+                self.jobs[key] = Event()
+                self.pool.submit(self._run, key, self.jobs[key], lease, book["project"],
                                  records, question, summary, options, want_title)
             except BaseException:
                 if lease:
+                    self.jobs.pop((book["id"], nid, msg["id"]), None)
                     lease.close()
                 raise
         return book
 
-    def _run(self, sid, nid, mid, lease, project, records, question, summary, options, want_title):
-        with lease:
+    def _run(self, key, cancelled, lease, project, records, question, summary, options, want_title):
+        sid, nid, mid = key
+        try:
+            if cancelled.is_set():  # Stopped while queued behind other branches.
+                return
             try:
                 def resolve():
                     return self._root(project, summary)
 
                 def interactive(method, params):
-                    return self.approvals.ask(sid, nid, mid, method, params)
+                    return self.approvals.ask(sid, nid, mid, method, params, cancelled=cancelled)
 
                 cwd = self._workdir(sid)
                 response = self.answer(cwd=cwd, resolve_project=resolve, records=records,
                                        question=question, summary=summary, options=options,
-                                       interactive=interactive, want_title=want_title)
+                                       interactive=interactive, want_title=want_title, cancelled=cancelled)
                 text, model = response[:2]
                 result = dict(status="done", answer=_text(text, 120000), model=model)
             except (OSError, RuntimeError, ValueError) as exc:
                 result = dict(status="error", error=str(exc)[:500] or "回答失败，请重试")
             except Exception as exc:
                 result = dict(status="error", error=f"回答中断（{type(exc).__name__}），请重试")
-            with self.books.edit(sid) as book:
-                current = _node(book, nid)
-                latest = current["messages"][-1]
-                if latest["id"] == mid and latest["status"] == "pending":
-                    latest.update(result)
-                    # A rename while the model was answering takes precedence.
-                    if want_title and result["status"] == "done" and current.get("titleSource") == "preview":
-                        title = response[2] if len(response) == 3 else ""
-                        if isinstance(title, str) and title.strip() and title.isprintable() and len(title) <= 24:
-                            current.update(title=title.strip(), titleSource="auto")
-                    book["updated"] = timestamp()
+            # Serialize with Stop. A stopped turn can already have been retried,
+            # or its entire notebook deleted, before the server closes.
+            with self.lock:
+                if cancelled.is_set():
+                    return
+                with self.books.edit(sid) as book:
+                    current = _node(book, nid)
+                    latest = current["messages"][-1]
+                    if latest["id"] == mid and latest["status"] == "pending":
+                        latest.update(result)
+                        if want_title and result["status"] == "done" and current.get("titleSource") == "preview":
+                            title = response[2] if len(response) == 3 else ""
+                            if isinstance(title, str) and title.strip() and title.isprintable() and len(title) <= 24:
+                                current.update(title=title.strip(), titleSource="auto")
+                        book["updated"] = timestamp()
+        finally:
+            with self.lock:
+                self.jobs.pop(key, None)
+            with lease:
                 Path(lease.name).unlink(missing_ok=True)

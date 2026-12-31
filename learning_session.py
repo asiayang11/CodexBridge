@@ -1,6 +1,7 @@
 """Codex-owned policy for learning turns. Never override sandbox, feature flags or approvals."""
 from hashlib import sha256
 from pathlib import Path
+import time
 
 import transport
 
@@ -29,9 +30,11 @@ def list_skills(cwd):
         return [info for info, _ in _catalog(client, cwd).values()]
 
 
-def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=()):
+def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=(), cancelled=None):
+    if cancelled is not None and cancelled.is_set():
+        raise RuntimeError("已停止生成")
     cwd = str(Path(cwd).resolve())
-    with transport._connect(1800, cwd, experimental=True) as (client, _):
+    with transport._connect(1800, cwd, experimental=True, cancelled=cancelled) as (client, _):
         client.interactive = interactive
         params = dict(cwd=cwd, ephemeral=True)
         if model or effort:
@@ -57,4 +60,12 @@ def ask(*, cwd, prompt, schema, model, effort, on_model, interactive, skills=())
         turn = client.call("turn/start", request)["turn"]
         if result.get("model"):
             on_model(result["model"])
-        return client.answer(thread["id"], turn["id"], on_model=on_model)
+        try:
+            return client.answer(thread["id"], turn["id"], on_model=on_model)
+        finally:
+            if cancelled is not None and cancelled.is_set():
+                # Only the owning worker writes to this ephemeral server. Give Codex
+                # a chance to interrupt tools before _connect tears down the process.
+                client.cancelled = None
+                client.deadline = time.monotonic() + 1.5
+                client.call("turn/interrupt", dict(threadId=thread["id"], turnId=turn["id"]))

@@ -19,9 +19,10 @@ _TEXT_DISABLED = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use"
 
 
 class _Client:
-    def __init__(self, proc, deadline):
+    def __init__(self, proc, deadline, cancelled=None):
         self.proc = proc
         self.deadline = deadline
+        self.cancelled = cancelled
         self.sequence = 0
         self.buffer = bytearray()
         self.early = deque()
@@ -29,10 +30,13 @@ class _Client:
         os.set_blocking(proc.stdin.fileno(), False)
 
     def remaining(self):
+        if self.cancelled is not None and self.cancelled.is_set():
+            raise RuntimeError("已停止生成")
         seconds = self.deadline - time.monotonic()
         if seconds <= 0:
             raise RuntimeError("Codex 请求超时，未自动重试")
-        return seconds
+        # Only interruptible clients need to wake up during silent stdio waits.
+        return min(seconds, .15) if self.cancelled is not None else seconds
 
     def send(self, obj):
         data = memoryview((json.dumps(obj, ensure_ascii=False) + "\n").encode())
@@ -132,13 +136,13 @@ class _Client:
 
 
 @contextmanager
-def _connect(timeout, cwd=None, *, experimental=False):
+def _connect(timeout, cwd=None, *, experimental=False, cancelled=None):
     deadline = time.monotonic() + timeout
     try:
         proc = subprocess.Popen(_COMMAND, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
         try:
-            client = _Client(proc, deadline)
+            client = _Client(proc, deadline, cancelled)
             params = {"clientInfo": {"name": "codex_bridge", "version": "0.1"}}
             if experimental:
                 params["capabilities"] = {"experimentalApi": True}

@@ -68,7 +68,7 @@ class Approvals:
         self._pending = {}
         self._closed = False
 
-    def ask(self, space, node, message, method, params, timeout=1800):
+    def ask(self, space, node, message, method, params, timeout=1800, *, cancelled=None):
         choices = _choices(method, params)
         require(choices, "Codex 未提供可用的审批选项")
         key = token_hex(16)
@@ -77,6 +77,7 @@ class Approvals:
         event, result = Event(), {}
         with self._lock:
             require(not self._closed, "窗口已关闭，交互已取消")
+            require(cancelled is None or not cancelled.is_set(), "已停止生成")
             self._pending[key] = request, event, result
         try:
             event.wait(timeout)
@@ -89,6 +90,13 @@ class Approvals:
     def pending(self, space):
         with self._lock:
             return [deepcopy(req) for req, _, _ in self._pending.values() if req["space"] == space]
+
+    def cancel(self, space, node, message):
+        with self._lock:
+            for key, (req, event, _) in list(self._pending.items()):
+                if (req["space"], req["node"], req["message"]) == (space, node, message):
+                    del self._pending[key]
+                    event.set()
 
     def respond(self, space, node, message, request, choice, values):
         with self._lock:

@@ -129,6 +129,47 @@ class LearningAPI(unittest.TestCase):
         self.wait(node, "error")
         self.assertEqual(len(self.calls), 1)
 
+    def test_stop_is_exact_and_late_answers_cannot_overwrite_a_follow_up(self):
+        root = self.new(question="阻塞")
+        first = self.book["nodes"][root]["messages"][-1]["id"]
+        for _ in range(200):
+            if self.calls:
+                break
+            time.sleep(.01)
+        with self.assertRaises(ValueError):
+            self.call("Stop", space=self.sid, node=root, message="other")
+        self.call("Stop", space=self.sid, node=root, message=first)
+        self.assertTrue(self.calls[0]["cancelled"].is_set())
+        self.wait(root, "stopped")
+        self.call("Ask", space=self.sid, node=root, question="接着问")
+        self.wait(root)
+        self.assertEqual(self.calls[-1]["records"], [])
+        self.release.set()
+        self.api.learning.pool.shutdown(wait=True)
+        messages = self.call("Get", space=self.sid)["nodes"][root]["messages"]
+        self.assertEqual([(m["status"], m["answer"]) for m in messages],
+                         [("stopped", ""), ("done", "答 接着问")])
+        with self.assertRaises(ValueError):
+            self.call("Stop", space=self.sid, node=root, message=first)
+
+    def test_stop_queued_turn_and_retry(self):
+        root = self.new(question="A")
+        anchor = self.wait(root)
+        one, two = [self.fork(root, anchor, "阻塞") for _ in range(2)]
+        child = self.fork(root, anchor, "已排队")
+        msg = self.waiting_message(child)
+        self.call("Stop", space=self.sid, node=child, message=msg)
+        self.wait(child, "stopped")
+        self.release.set()
+        self.wait(one)
+        self.wait(two)
+        self.call("Retry", space=self.sid, node=child, message=msg)
+        self.wait(child)
+        self.assertEqual([c["question"] for c in self.calls].count("已排队"), 1)
+
+    def waiting_message(self, node):
+        return self.call("Get", space=self.sid)["nodes"][node]["messages"][-1]["id"]
+
     def test_retry_does_not_change_preexisting_branch(self):
         root = self.new(question="失败")
         failed = self.wait(root, "error")

@@ -103,3 +103,59 @@ reply(method="turn/completed", params=dict(threadId="test",
                 self.assertNotIn("synthetic-only", str(data))
             finally:
                 api.close()
+
+    def test_stop_sends_native_interrupt_during_silence_or_approval(self):
+        import sys
+        import time
+        from desktop_api import Dashboard
+
+        server = r'''
+import json, pathlib, sys
+def reply(**msg):
+    print(json.dumps(msg), flush=True)
+def read():
+    return json.loads(input())
+reply(id=read()["id"], result={})
+assert read()["method"] == "initialized"
+thread = read()
+cwd = thread["params"]["cwd"]
+reply(id=thread["id"], result=dict(cwd=cwd, thread=dict(
+    id="only-thread", status=dict(type="idle"), ephemeral=True, cwd=cwd)))
+turn = read()
+reply(id=turn["id"], result=dict(turn=dict(id="only-turn")))
+if sys.argv[2] == "approval":
+    reply(id=55, method="item/commandExecution/requestApproval",
+          params=dict(command="synthetic-only",availableDecisions=["accept"]))
+flag = pathlib.Path(sys.argv[1])
+flag.write_text("ready")
+stop = read()
+assert stop["method"] == "turn/interrupt"
+assert stop["params"] == dict(threadId="only-thread", turnId="only-turn")
+flag.write_text("interrupted")
+reply(id=stop["id"], result={})
+'''
+        for case in ("silent", "approval"):
+            with self.subTest(case), TemporaryDirectory() as tmp:
+                flag = Path(tmp) / "flag"
+                api = Dashboard(Path(tmp))
+                with patch("transport._COMMAND", (sys.executable, "-B", "-c", server, str(flag), case)):
+                    try:
+                        book = api.handle(dict(op="learningNew", name="停止", question="test"))
+                        sid, nid = book["id"], book["root"]
+                        for _ in range(300):
+                            live = api.handle(dict(op="learningGet", space=sid))
+                            if flag.exists() and (case == "silent" or live.get("approvals")):
+                                break
+                            time.sleep(.01)
+                        self.assertTrue(flag.exists())
+                        mid = live["nodes"][nid]["messages"][-1]["id"]
+                        api.handle(dict(op="learningStop", space=sid, node=nid, message=mid))
+                        if case == "approval":
+                            with self.assertRaises(ValueError):
+                                api.handle(dict(op="learningRespond", space=sid, node=nid, message=mid,
+                                                request=live["approvals"][0]["id"], choice=0, values={}))
+                    finally:
+                        api.close()
+                self.assertEqual(flag.read_text(), "interrupted")
+                saved = api.learning.books.read(sid)["nodes"][nid]["messages"][-1]
+                self.assertEqual((saved["status"], saved["answer"]), ("stopped", ""))
