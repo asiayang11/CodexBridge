@@ -43,7 +43,8 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     selection=null;
     return flush();
   }
-  function refresh(next){
+  function refresh(reply){
+    const next=reply.unchanged?{...space,progress:reply.progress,approvals:reply.approvals}:reply;
     if(!next.nodes[node.id])return open(next);
     const view=get('#learn-scroll'), pos=view.scrollTop;
     const atEnd=view.scrollHeight-view.clientHeight-pos<=8;
@@ -54,7 +55,9 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
       const last=get('.learn-entry:last-child');
       if(last)view.scrollTop+=Math.max(0,last.getBoundingClientRect().top-view.getBoundingClientRect().top);
     }
-    const latest=learningIndex(next);
+    const latest=reply.unchanged?
+      {...index,progress:next.progress,waiting:new Set((next.approvals||[]).map(r=>r.node))}:
+      learningIndex(next);
     const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
     learningApprovals(get('#learn-approvals'),next,node,rpc,notify);
     // Leave drafts, selection, approval fields and the map intact on activity ticks.
@@ -65,7 +68,8 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
         pending.innerHTML=learningPending(msg,progress,latest.waiting.has(node.id));
       }else pending.querySelector('.learn-activity small').textContent=learningElapsed(msg.created);
     }
-    if(![...index.pending].some(changedStatus)){
+    if(index.pending.size===latest.pending.size&&![...index.pending].some(changedStatus)){
+      space.version=next.version;
       space.approvals=next.approvals;
       space.progress=index.progress=next.progress;
       follow();
@@ -108,7 +112,7 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     const mark=revision;
     timer=setTimeout(async()=>{
       try{
-        const next=await rpc({op:'learningGet',space:space.id});
+        const next=await rpc({op:'learningPoll',space:space.id,since:space.version||''});
         if(!live||mark!==revision)return;
         refresh(next);
       }catch(e){

@@ -136,6 +136,38 @@ class Learning:
         cwd = self._root(selection, summary) or str(self._workdir(sid))
         return dict(skills=self.skills(cwd))
 
+    def _read(self, sid, since=None):
+        # Only local jobs can report a completion or lost lease without rereading
+        # the book. A foreign owner may have exited without changing the file.
+        with self.lock:
+            local = {mid for (space, _, mid), stop in self.jobs.items()
+                     if sid == space and not stop.is_set()}
+        book, version = self.books.snapshot(sid, since if local else None)
+        if book is None:
+            result = {"unchanged": True}
+            pending = local
+        else:
+            result = book
+            pending = {msg["id"] for msg in _waiting(book)}
+            if not pending:
+                return book
+            if not pending.issubset(local):
+                with self.books.edit(sid) as book:
+                    self._recover(book)
+                result = book
+                pending = {msg["id"] for msg in _waiting(book)}
+            elif since is not None:
+                # Sent only to the poller, never saved in the notebook.
+                result["version"] = version
+        approvals = self.approvals.pending(sid)
+        if approvals:
+            result["approvals"] = approvals
+        with self.lock:
+            progress = {mid: self.progress[mid] for mid in pending if mid in self.progress}
+        if progress:
+            result["progress"] = progress
+        return result
+
     def handle(self, op, req):
         if op == "learningRespond":
             _fields(req, "space", "node", "message", "request", "choice", "values")
@@ -150,19 +182,11 @@ class Learning:
             return dict(spaces=self.books.list())
         if op == "learningGet":
             _fields(req, "space")
-            book = self.books.read(req["space"])
-            if any(_waiting(book)):
-                with self.books.edit(req["space"]) as book:
-                    self._recover(book)
-                pending = self.approvals.pending(book["id"])
-                if pending:
-                    book["approvals"] = pending
-                with self.lock:
-                    updates = {m["id"]: self.progress[m["id"]] for m in _waiting(book)
-                               if m["id"] in self.progress}
-                if updates:
-                    book["progress"] = updates
-            return book
+            return self._read(req["space"])
+        if op == "learningPoll":
+            _fields(req, "space", "since")
+            require(isinstance(req["since"], str), "学习快照版本无效")
+            return self._read(req["space"], req["since"])
         if op == "learningExample":
             _fields(req)
             with self.books.edit(create=example_space) as book:

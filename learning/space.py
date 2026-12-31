@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import uuid
@@ -120,10 +121,19 @@ class Notebooks:
         self.folder = Path(base) / ".bridge" / "learning"
 
     def read(self, sid):
+        return self.snapshot(sid)[0]
+
+    def snapshot(self, sid, since=None):
+        """Match a cursor against the exact file being read, even across atomic replacement."""
         require(isinstance(sid, str) and re.fullmatch("[0-9a-f]{32}", sid), "学习空间 ID 无效")
         path = self.folder / (sid + ".json")
         try:
-            book = json.loads(path.read_text(encoding="utf-8"))
+            with path.open(encoding="utf-8") as stream:
+                info = os.fstat(stream.fileno())
+                version = f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}:{info.st_ctime_ns}:{info.st_size}"
+                if version == since:
+                    return None, version
+                book = json.load(stream)
             # Older versions used the first 42 characters of the question verbatim.
             # Only shorten exact matches. Leave curated and manually edited names alone.
             for item in book["nodes"].values():
@@ -132,7 +142,7 @@ class Notebooks:
                 question = " ".join(item["messages"][0]["question"].split())
                 if len(question) > 20 and item["title"] == question[:42] + ("…" if len(question) > 42 else ""):
                     item["title"] = preview_title(question)
-            return book
+            return book, version
         except FileNotFoundError:
             raise ValueError("找不到学习空间") from None
 

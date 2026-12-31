@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from desktop_api import Dashboard
 from learning.space import turn
@@ -279,6 +280,32 @@ class LearningAPI(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.call("Ask", space=self.sid, node=root, question="x", options=dict(options, skills=bad))
 
+    def test_poll_skips_history_only_for_an_unchanged_local_turn(self):
+        root = self.new(question="阻塞")
+        first = self.call("Poll", space=self.sid, since="")
+        mid = first["nodes"][root]["messages"][-1]["id"]
+        for _ in range(200):
+            if self.calls:
+                break
+            time.sleep(.01)
+        self.calls[0]["progress"]({"label": "查询中"})
+        with patch("learning.space.json.load", side_effect=AssertionError("reread history")):
+            tick = self.call("Poll", space=self.sid, since=first["version"])
+        self.assertEqual(tick, {"unchanged": True, "progress": {mid: {"label": "查询中"}}})
+        other = Dashboard(self.base)
+        self.addCleanup(other.close)
+        foreign = other.handle(dict(op="learningPoll", space=self.sid, since=first["version"]))
+        self.assertNotIn("version", foreign)
+        self.assertEqual(foreign["nodes"], first["nodes"])
+        other.handle(dict(op="learningRenameNode", space=self.sid, node=root, title="另一个窗口"))
+        changed = self.call("Poll", space=self.sid, since=first["version"])
+        self.assertNotEqual(changed["version"], first["version"])
+        self.assertEqual(changed["nodes"][root]["title"], "另一个窗口")
+        self.call("Stop", space=self.sid, node=root, message=mid)
+        stopped = self.call("Poll", space=self.sid, since=changed["version"])
+        self.assertEqual(stopped["nodes"][root]["messages"][-1]["status"], "stopped")
+        self.assertNotIn("version", self.api.learning.books.read(self.sid))
+
     def test_live_approval_is_bound_to_message_and_not_persisted(self):
         def ask(**data):
             reply = data["interactive"]("item/commandExecution/requestApproval",
@@ -292,6 +319,10 @@ class LearningAPI(unittest.TestCase):
                 break
             time.sleep(.01)
         req, = book["approvals"]
+        first = self.call("Poll", space=self.sid, since="")
+        tick = self.call("Poll", space=self.sid, since=first["version"])
+        self.assertTrue(tick["unchanged"])
+        self.assertEqual(tick["approvals"], [req])
         self.assertNotIn("ephemeral-marker", str(self.api.learning.books.read(self.sid)))
         self.call("Respond", space=self.sid, node=root, message=req["message"],
                   request=req["id"], choice=0, values={})
