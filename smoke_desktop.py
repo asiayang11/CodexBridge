@@ -317,6 +317,37 @@ def exercise(app):
         present('.learn-answer')
         assert "空项目" in js(locate('.learn-answer') + '.textContent')
         assert not js(locate('.learn-answer img') + '!=null')
+
+        # A pending request belongs to its branch, even when reading another node.
+        click('#learn-question','演示两次审批')
+        learn('send')
+        present('.learn-pending')
+        click('#learn-question','等审批时保留这份草稿')
+        assert js(locate('[data-learn=send]') + '.disabled')
+        learn('parent')
+        present('#learn-approvals [data-learn=node]')
+        assert not js(locate('#learn-approvals [data-response]') + '!=null')
+        click('#learn-approvals [data-learn=node]')
+        accept = '#learn-approvals [data-response="1"]'
+        present(accept)
+        assert js(locate(accept) + '.textContent') == '允许一次'
+        detail = js(locate('#learn-approvals') + '.textContent')
+        assert 'onlineps-empty' in detail and 'echo "<img src=x>"' in detail
+        assert not js(locate('#learn-approvals img') + '!=null')
+        assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
+        shot('learning-command')
+        click(accept)
+        wait(lambda: js(locate('#learn-approvals') + '.textContent.includes("模拟额外联网请求")'))
+        decline = '#learn-approvals [data-response="2"]'
+        assert js(locate(decline) + '.textContent') == '拒绝'
+        shot('learning-permissions')
+        click(decline)
+        present('.learn-answer')
+        assert '已收到两次选择' in js(locate('.learn-answer') + '.textContent')
+        assert not js(locate('.learn-request') + '!=null')
+        assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
+        assert not js(locate('[data-learn=send]') + '.disabled')
+        print('PASS · simulated approvals / branch routing / allow once / deny network / retained draft',flush=True)
         click('home')
         learn('archive')
         learn('archived')
@@ -650,6 +681,16 @@ def run():
             if project:
                 assert options['model']=='gpt-6-luna'
                 assert Path(project) == empty and not list(empty.iterdir())
+                if question == '演示两次审批':
+                    command = interactive('item/commandExecution/requestApproval', dict(
+                        cwd=project, command='echo "<img src=x>"', reason='模拟命令请求',
+                        availableDecisions=['decline', 'accept']))
+                    assert command == {'decision': 'accept'}
+                    permission = interactive('item/permissions/requestApproval', dict(
+                        cwd=project, reason='模拟额外联网请求', permissions={'network': {'enabled': True}}))
+                    assert permission == {'permissions': {}, 'scope': 'turn'}
+                    assert not list(empty.iterdir())
+                    return '已收到两次选择', 'test'
                 return "空项目 <img src=x>", "test"
             if summary:
                 assert len(records) == 5 and all("serving" not in r["answer"] for r in records)
