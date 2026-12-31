@@ -31,7 +31,7 @@ function learningGraphMarkup(layout,space,current){
       edges.push(`<path class="lg-edge${selected.has(id)?' lg-path':''}"
         d="M${x0} ${y0} C${mx} ${y0},${mx} ${y1},${x} ${y1}"/>`);
     }
-    const label=parent?node.title:space.name;
+    const label=learningNodeTitle(space,node);
     const done=messages.some(m=>m.status==='done');
     const count=messages.filter(m=>m.kind==='ask').length;
     const state=messages.at(-1)?.status;

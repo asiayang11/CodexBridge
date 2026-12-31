@@ -82,7 +82,11 @@
 
 .learn-reading{flex:1}
 .learn-bar{padding:10px 18px;border-bottom:1px solid var(--hair);flex:none}
-.learn-bar strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.learn-node-heading{display:flex;flex:1;min-width:0;align-items:center;gap:4px}
+.learn-node-heading strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.learn-node-heading .mini{min-height:28px;padding:5px}
+.learn-node-heading [data-learn=save-node-title]{color:var(--accent)}
+#learn-node-title{flex:1;min-width:0;border-radius:7px;padding:5px 8px;font-size:14px;font-weight:550}
 .learn-bar>small{flex:none}
 .learn-bar button{font-size:13px;padding:7px 10px}
 .learn-bar [data-learn=parent]{color:var(--muted)}
@@ -119,7 +123,7 @@
 }
 @container(max-width:480px){
   .learn-bar{flex-wrap:wrap}
-  .learn-bar>strong{flex-basis:100%;order:-1}
+  .learn-bar>.learn-node-heading{flex-basis:100%;order:-1}
   .learn-bar [data-learn=summary]{margin-left:auto}
   .learn-keys{display:none}
   .learn-source,.learn-quote{flex-wrap:wrap}

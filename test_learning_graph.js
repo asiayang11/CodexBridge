@@ -34,6 +34,7 @@ check(sample([null]));
 const deep=sample([null,...Array.from({length:15000},(_,i)=>i)]);
 check(deep);
 const space=sample([null,0,1,0,2,0,3,3,6,6,1,2,5,5]);
+space.nodes[0].title='主线';
 space.name='</button><iframe src="x">';
 space.nodes[3].title='" onfocus="bad';
 space.nodes[5].messages[0].status='pending';
@@ -74,3 +75,12 @@ assert.equal(graph.learningDestination({newBranch:true},'继续解释',{}),'bran
 assert.equal(graph.learningDestination({fork:{anchor:'a'}},'继续解释',{}),'fork');
 assert.equal(graph.learningDestination({newBranch:true},'/总结 关键概念',{}),'summary');
 console.log('PASS · stay by default / explicit fork / summary');
+
+// A manually named root is independent of the notebook and survives HTML rendering.
+space.nodes[0].titleSource='manual';
+space.nodes[0].title='标题 <b> & "文字"';
+for(const rendered of [graph.learningGraphMarkup(map,space,'0'),graph.learningOutline(graph.learningIndex(space),'0')]){
+  assert(rendered.includes('标题 &lt;b&gt; &amp; &quot;文字&quot;'));
+  assert(!rendered.includes('<b>'));
+}
+console.log('PASS · node titles and escaping');

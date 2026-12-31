@@ -33,6 +33,11 @@ function learnButton(action,text,symbol='',style='',id='',tip=''){
   return `<button type="button" data-learn="${action}" data-id="${esc(id)}" class="${style}" ${tip?`title="${esc(tip)}"`:''}>${symbol?icon(symbol):''}${esc(text)}</button>`;
 }
 
+function learningNodeTitle(space,node){
+  // An empty main conversation and pre-title notebooks used a fixed "主线" label.
+  return !node.parent&&!node.titleSource&&node.title==='主线'?space.name:node.title;
+}
+
 // Flat traversal keeps deeply nested conversations out of both the DOM and JS call stack.
 function learningIndex(space){
   const children=new Map(), anchors=new Map(), pending=new Set(), tree=[], counts=new Map();
@@ -56,12 +61,12 @@ function learningIndex(space){
     counts.set(node.parent,(counts.get(node.parent)||0)+(counts.get(node.id)||0)+Number(ready));
   }
   const waiting=new Set((space.approvals||[]).map(r=>r.node));
-  return {tree,counts,pending,anchors,waiting};
+  return {tree,counts,pending,anchors,waiting,rootTitle:learningNodeTitle(space,space.nodes[space.root])};
 }
 
 function learningOutline(index,current){
   return index.tree.map(({node:n,depth})=>{
-    const label=depth?n.title:'主线', pending=index.pending.has(n.id);
+    const label=depth?n.title:index.rootTitle, pending=index.pending.has(n.id);
     const error=!pending&&n.messages.at(-1)?.status==='error';
     return `<button type="button" data-learn="node" data-id="${esc(n.id)}" aria-current="${n.id===current}"
       title="${esc(label)}" style="--level:${Math.min(depth,9)}">
@@ -264,7 +269,8 @@ function learningController({main,get,rpc,notify,execute}){
   main.addEventListener('keydown',e=>{
     if(!active||!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229||
        e.key!=='Enter'||e.repeat||e.shiftKey||e.altKey)return;
-    const submit=e.target.id==='learn-title'?'save-name':e.target.id==='learn-question'?'send':
+    const submit=e.target.id==='learn-node-title'?'save-node-title':
+      e.target.id==='learn-title'?'save-name':e.target.id==='learn-question'?'send':
       (e.metaKey||e.ctrlKey)&&['learn-first','learn-name'].includes(e.target.id)?'create':null;
     if(!submit)return;
     e.preventDefault();
@@ -353,6 +359,7 @@ function learningReader({main,get,rpc,notify,tools}){
           space=next;index=latest;node=space.nodes[node.id];
           get('.learn-tree').innerHTML=learningOutline(index,node.id);
           graph.update(space,node.id);
+          if(!get('#learn-node-title'))showTitle();
           if(!changed)controls();
           if(changed){
             const view=get('#learn-scroll'), pos=view.scrollTop;
@@ -413,12 +420,51 @@ function learningReader({main,get,rpc,notify,tools}){
       ${learnButton('source','查看分叉处','branch','link')}
       <span>${esc(node.quote||origin?.question)}</span></div>`;
   }
+  function heading(){
+    const title=learningNodeTitle(space,node);
+    return `<strong title="${esc(title)}">${esc(title)}</strong>
+      <button type="button" class="mini" data-learn="rename-node" aria-label="重命名会话" title="重命名会话">${icon('edit',15)}</button>`;
+  }
+  function showTitle(){
+    get('.learn-node-heading').innerHTML=heading();
+  }
+  function editTitle(){
+    get('.learn-node-heading').innerHTML=`
+      <input id="learn-node-title" aria-label="会话标题" maxlength="80" autocomplete="off" value="${esc(learningNodeTitle(space,node))}">
+      <button type="button" class="mini" data-learn="save-node-title" aria-label="保存标题" title="保存标题（Enter）">${icon('check')}</button>
+      <button type="button" class="mini" data-learn="cancel-node-title" aria-label="取消改名" title="取消改名（Esc）">${icon('close')}</button>`;
+    get('#learn-node-title').select();
+  }
+  function cancelTitle(){
+    showTitle();
+    get('[data-learn=rename-node]').focus({preventScroll:true});
+  }
+  async function saveTitle(){
+    const input=get('#learn-node-title'), title=input.value.trim();
+    if(!title){input.focus();throw Error('请填写会话标题');}
+    // Discard an older in-flight snapshot while the rename is being saved.
+    const mark=++revision;
+    clearTimeout(timer);
+    input.readOnly=true;
+    try{
+      const reply=await rpc({op:'learningRenameNode',space:space.id,node:node.id,title});
+      if(!live||mark!==revision)return;
+      node.title=reply.title;node.titleSource='manual';
+      index=learningIndex(space);
+      get('.learn-tree').innerHTML=learningOutline(index,node.id);
+      graph.update(space,node.id);
+      cancelTitle();
+    }finally{
+      input.readOnly=false;
+      if(live&&mark===revision)poll();
+    }
+  }
   function open(data,current=data.active,initial=null){
     clearTimeout(saveTimer);splitter.destroy();tools.destroy();
     live=true;revision++;selection=null;
     space=data;node=data.nodes[current];index=learningIndex(data);
     if(initial)draft().params=initial;
-    const parent=space.nodes[node.parent],title=parent?node.title:space.name;
+    const parent=space.nodes[node.parent];
     main.innerHTML=`<div class="learn-room${mapView?' learn-map':''}${folded?' learn-folded':''}">
       <aside class="learn-aside">
         <div class="learn-book">
@@ -442,8 +488,8 @@ function learningReader({main,get,rpc,notify,tools}){
       <div class="learn-reading">
         <div class="row learn-bar">
           ${learnButton('toggle','','space','learn-toggle','','展开或收起会话导航')}
-          ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,parent.title):'<small>主线</small>'}
-          <strong title="${esc(title)}">${esc(title)}</strong>
+          ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,learningNodeTitle(space,parent)):'<small>主线</small>'}
+          <div class="learn-node-heading">${heading()}</div>
           ${learnButton('summary','总结','spark','light','','仅总结当前会话及全部子分支中已完成的问答')}
         </div>
         <div id="learn-scroll" tabindex="0" aria-label="阅读区">
@@ -616,6 +662,9 @@ function learningReader({main,get,rpc,notify,tools}){
     action(learn,id,button){
       if(!live)return;
       switch(learn){
+        case 'rename-node':return editTitle();
+        case 'save-node-title':return saveTitle();
+        case 'cancel-node-title':return cancelTitle();
         case 'map':case 'list':return displayMap(learn==='map');
         case 'expand-map':return enlarge(!get('.learn-max'));
         case 'graph-fork':return branchFrom(id);
@@ -637,6 +686,7 @@ function learningReader({main,get,rpc,notify,tools}){
     },
     escape(){
       if(!live)return false;
+      if(get('#learn-node-title')){cancelTitle();return true;}
       if(splitter.escape()||graph.escape())return true;
       if(get('.learn-max'))enlarge(false);
       else if(get('.learn-expanded'))toggle();
