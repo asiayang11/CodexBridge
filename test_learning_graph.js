@@ -1,0 +1,50 @@
+// Run with node test_learning_graph.js. Only synthetic conversations are used.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'), vm=require('node:vm');
+const graph=vm.createContext({});
+for(const file of ['board','learning','learning_graph']){
+  vm.runInContext(fs.readFileSync(__dirname+'/desktop/'+file+'.js','utf8'),graph);
+}
+
+function sample(parents){
+  const nodes={};
+  for(const [i,parent] of parents.entries()){
+    const id=String(i);
+    nodes[id]={id,parent:parent===null?'':String(parent),title:'测试 '+id,
+      messages:[{kind:'ask',status:'done'}]};
+  }
+  return {root:'0',nodes,name:'主线测试'};
+}
+function check(space){
+  const map=graph.learningGraphLayout(graph.learningIndex(space).tree);
+  assert.equal(map.boxes.length,Object.keys(space.nodes).length);
+  const lastY=new Map();
+  for(const {node,x,y,children} of map.boxes){
+    assert(x>=0&&x+map.width<=map.w&&y>=0&&y+map.height<=map.h);
+    if(lastY.has(x))assert(lastY.get(x)+map.height<y);
+    lastY.set(x,y);
+    if(children.length){
+      assert.equal(y,(children[0].y+children.at(-1).y)/2);
+      for(const child of children)assert(x+map.width+12<child.x);
+    }
+  }
+  return map;
+}
+check(sample([null]));
+const deep=sample([null,...Array.from({length:15000},(_,i)=>i)]);
+check(deep);
+const space=sample([null,0,1,0,2,0,3,3,6,6,1,2,5,5]);
+space.name='</button><iframe src="x">';
+space.nodes[3].title='" onfocus="bad';
+space.nodes[5].messages[0].status='pending';
+space.nodes[2].messages[0].status='error';
+const map=check(space);
+const html=graph.learningGraphMarkup(map,space,'8');
+assert.equal(html.match(/data-learn="node"/g).length,map.boxes.length);
+assert.equal(html.match(/data-learn="graph-fork"/g).length,map.boxes.length-2);
+assert.equal(html.match(/class="lg-edge/g).length,map.boxes.length-1);
+assert.equal(html.match(/lg-path/g).length,3);
+assert.equal(html.match(/aria-current="true"/g).length,1);
+assert(!html.includes('<iframe')&&!html.includes('" onfocus="'));
+assert(html.includes('回答失败')&&html.includes('回答中'));
+console.log('PASS · node geometry / 15,000 levels / active path / controls / escaping');
