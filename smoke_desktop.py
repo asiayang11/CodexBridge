@@ -211,6 +211,42 @@ def exercise(app):
         def present(selector):
             wait(lambda: js(locate(selector) + '!=null'))
 
+        def pane_width(side='.learn-aside'):
+            return js(locate(side)+'.getBoundingClientRect().width')
+
+        def drag_splitter(delta):
+            left, right = pane_width(), pane_width('.learn-reading')
+            x, y = js("""(()=>{
+                const bar=__test.querySelector('.learn-splitter'), r=bar.getBoundingClientRect();
+                const frame=bar.ownerDocument===document?{x:0,y:0}:document.getElementById('codexbridge-view').getBoundingClientRect();
+                return [frame.x+r.x+r.width/2,frame.y+r.y+r.height/2];
+            })()""")
+            for event, offset in [('mousePressed',0), ('mouseMoved',delta/2),
+                                  ('mouseMoved',delta), ('mouseReleased',delta)]:
+                pipe.call('Input.dispatchMouseEvent',dict(type=event, x=x+offset, y=y, button='left',
+                          buttons=0 if event=='mouseReleased' else 1, clickCount=1),sid)
+            wait(lambda: abs(pane_width()-left-delta) <= 2)
+            assert abs(pane_width('.learn-reading')-right+delta) <= 2
+            return pane_width()
+
+        def node_title(expected):
+            for selector in ('.learn-bar strong', '#learn-graph [aria-current=true] strong',
+                             '.learn-tree [aria-current=true] .learn-node-title'):
+                label = js(locate(selector)+'.textContent')
+                assert expected in label, (selector, expected, label)
+
+        def rename_node(title, cancel=False):
+            learn('rename-node')
+            present('#learn-node-title')
+            js(locate('#learn-node-title')+'.select()')
+            pipe.call('Input.insertText',dict(text=title),sid)
+            assert js(locate('#learn-node-title')+'.value') == title
+            if cancel:
+                key("Escape","Escape",27)
+            else:
+                key("Enter","Enter",13)
+            wait(lambda: js(locate('#learn-node-title') + '==null'))
+
         assert js('document.getElementById("codexbridge-spaces").title') == '工作空间'
         click('learn')
         learn('example')
@@ -220,6 +256,13 @@ def exercise(app):
         assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 10
         assert js('__test.querySelectorAll("#learn-graph .lg-edge").length') == 9
         shot('onlineps')
+        default_map_width = pane_width()
+        map_width = drag_splitter(-60)
+        learn('list')
+        list_width = drag_splitter(60)
+        learn('map')
+        wait(lambda: abs(pane_width()-map_width) <= 2)
+        shot('resized-map')
         learn('expand-map')
         click('[data-graph=fit]')
         time.sleep(.25)
@@ -230,7 +273,15 @@ def exercise(app):
         learn('parent')
         learn('list')
         assert js(locate('.learn-tree') + '.clientWidth>0')
+        wait(lambda: abs(pane_width()-list_width) <= 2)
         learn('map')
+        wait(lambda: abs(pane_width()-map_width) <= 2)
+        click('.learn-splitter')
+        key("ArrowRight","ArrowRight",39)
+        wait(lambda: pane_width() > map_width)
+        key("Enter","Enter",13)
+        wait(lambda: abs(pane_width()-default_map_width) <= 2)
+        print('PASS · dragged map and list dividers / independent widths / keyboard resize and reset',flush=True)
         click('[data-graph=focus]')
         time.sleep(.25)
         click('#learn-graph [data-learn=graph-fork]')
@@ -267,7 +318,8 @@ def exercise(app):
         assert saved > 0
         learn('send')
         present('.learn-answer')
-        assert js(locate('#learn-target')+'.value') == 'branch'
+        node_title('视频特征标识')
+        assert js(locate('#learn-target')+'.value') == 'stay'
         click('[data-tool=model]')
         click('[data-model="gpt-6-luna"]')
         click('[data-tool=effort]')
@@ -283,6 +335,7 @@ def exercise(app):
         key("Enter","Enter",13)
         present('[data-remove-skill]')
         assert js(locate('#learn-question')+'.value') == '再举一个例子'
+        choose('#learn-target','branch')
         shot('composer')
         key("Enter","Enter",13)
         wait(lambda:js('__test.querySelectorAll("#learn-graph [data-learn=node]").length===12'))
@@ -290,13 +343,15 @@ def exercise(app):
         shot('deep-branch')
         assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 12
         assert js(locate('.learn-entry-tools')+'.textContent.includes("$explain")')
-        choose('#learn-target','stay')
+        assert js(locate('#learn-target')+'.value') == 'stay'
         click('#learn-question','在这里继续')
-        learn('send')
+        key("Enter","Enter",13)
+        wait(lambda:js('__test.querySelectorAll("#learn-log article").length===2'))
         present('.learn-entry:last-child .learn-answer')
         assert js('__test.querySelectorAll("#learn-log article").length') == 2
         assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 12
         learn('parent')
+        assert js(locate('#learn-target')+'.value') == 'stay'
         learn('parent')
         assert abs(js(locate('#learn-scroll') + '.scrollTop')-saved) <= 1
         assert js(locate('#learn-question') + '.value') == '先留在主线的草稿'
@@ -317,14 +372,25 @@ def exercise(app):
         present('.learn-answer')
         assert "空项目" in js(locate('.learn-answer') + '.textContent')
         assert not js(locate('.learn-answer img') + '!=null')
+        node_title('项目内容概览')
+        assert js(locate('#learn-target')+'.value') == 'stay'
+        click('#learn-question','演示两次审批')
+        rename_node('临时名称', cancel=True)
+        node_title('项目内容概览')
+        rename_node('项目目录检查')
+        node_title('项目目录检查')
+        assert js(locate('.learn-name h2')+'.textContent') == '全新空项目测试'
+        assert js(locate('#learn-question')+'.value') == '演示两次审批'
+        print('PASS · default continuation / explicit child / generated title / rename / cancel',flush=True)
 
         # A pending request belongs to its branch, even when reading another node.
-        click('#learn-question','演示两次审批')
+        choose('#learn-target','branch')
         learn('send')
         present('.learn-pending')
         click('#learn-question','等审批时保留这份草稿')
         assert js(locate('[data-learn=send]') + '.disabled')
         learn('parent')
+        node_title('项目目录检查')
         present('#learn-approvals [data-learn=node]')
         assert not js(locate('#learn-approvals [data-response]') + '!=null')
         click('#learn-approvals [data-learn=node]')
@@ -336,6 +402,8 @@ def exercise(app):
         detail = js(locate('#learn-approvals') + '.textContent')
         assert 'onlineps-empty' in detail and 'echo "<img src=x>"' in detail
         assert not js(locate('#learn-approvals img') + '!=null')
+        rename_node('我的审批笔记')
+        node_title('我的审批笔记')
         assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
         shot('learning-command')
         click(accept)
@@ -346,6 +414,7 @@ def exercise(app):
         click(decline)
         present('.learn-answer')
         assert '已收到两次选择' in js(locate('.learn-answer') + '.textContent')
+        node_title('我的审批笔记')
         assert not js(locate('.learn-request') + '!=null')
         assert '等待确认' not in js(locate('#learn-graph') + '.textContent')
         assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
@@ -675,7 +744,10 @@ def run():
         empty.mkdir()
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
 
-        def learner(*, cwd, resolve_project, records, question, summary, options, interactive):
+        def learner(*, cwd, resolve_project, records, question, summary, options, interactive, want_title=False):
+            def reply(answer, title):
+                return (answer, 'test', title) if want_title else (answer, 'test')
+
             project = resolve_project() if resolve_project else None
             if question=='再举一个例子':
                 assert options==dict(model='gpt-6-luna',effort='low',skills=[dict(id="a"*64,name="explain")])
@@ -693,13 +765,13 @@ def run():
                         cwd=project, reason='模拟额外联网请求', permissions={'network': {'enabled': True}}))
                     assert permission == {'permissions': {}, 'scope': 'turn'}
                     assert not list(empty.iterdir())
-                    return '已收到两次选择', 'test'
-                return "空项目 <img src=x>", "test"
+                    return reply('已收到两次选择', '两次审批流程')
+                return reply("空项目 <img src=x>", '项目内容概览')
             if summary:
                 assert len(records) == 5 and all("serving" not in r["answer"] for r in records)
                 return "FID 标识特征，向量会随训练更新。", "test"
             assert records and "OnlinePS" in records[0]["answer"]
-            return "这里的 **视频 ID** 标识这条视频。", "test"
+            return reply("这里的 **视频 ID** 标识这条视频。", '视频特征标识')
 
         api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation, planner=planner,
                         learner=learner, skills=lambda cwd: [
