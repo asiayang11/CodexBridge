@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Event
 import time
 import uuid
 
 from desktop import Launcher
 from desktop_api import Dashboard
+from learning_status import LearningError, TurnStatus
 
 
 def fixtures(base):
@@ -122,7 +124,7 @@ def wait(fn):
     raise AssertionError("Timed out waiting for UI")
 
 
-def exercise(app):
+def exercise(app, activity_seen, retry_seen):
     app.source = app.source.replace("const root = surface.attachShadow", "const root = globalThis.__test = surface.attachShadow")
     app.source = app.source.replace("board=createBoard", "globalThis.__panels=taskPanels;board=createBoard")
     wait(lambda: "ready" in app.tick())
@@ -517,6 +519,30 @@ def exercise(app):
         assert js(locate('.learn-child')+'==null')
         assert js(locate('[data-learn=delete-node]')+'==null')
         print('PASS · protected root / cancel / promote children / source / delete subtree',flush=True)
+        click('#learn-question','模拟请求限额')
+        learn('send')
+        activity = locate('.learn-entry:last-child .learn-pending')
+        wait(lambda: js(activity+'?.textContent.includes("正在执行命令")'))
+        assert '正在核对特征编号' in js(activity+'.textContent')
+        click('#learn-question','保留下一问的草稿')
+        shot('learning-progress')
+        activity_seen.set()
+        wait(lambda: js(activity+'?.textContent.includes("正在重试")'))
+        assert '1/5' in js(activity+'.textContent')
+        retry_seen.set()
+        present('.learn-entry:last-child .learn-error')
+        error = js(locate('.learn-error')+'.textContent')
+        assert '已达到 Codex 使用限额' in error and 'usage limit' in error
+        assert '额度重置时间' in error and js(locate('.learn-error time')+'!=null')
+        assert js(locate('[data-learn=stop]')+'.hidden')
+        assert js(locate('#learn-question')+'.value') == '保留下一问的草稿'
+        shot('learning-quota')
+        learn('retry')
+        present('.learn-entry:last-child .learn-answer')
+        assert js(locate('.learn-entry:last-child .learn-answer')+'.textContent') == '重试成功。'
+        assert js(locate('.learn-error')+'==null')
+        assert js(locate('#learn-question')+'.value') == '保留下一问的草稿'
+        print('PASS · live activity / server retry / simulated usage limit / user retry / retained draft',flush=True)
         click('home')
         assert '全新空项目测试' in js(locate('.learn-shelf strong')+'.textContent')
         test_id = js(locate('.learn-shelf [data-learn=open]')+'.dataset.id')
@@ -856,6 +882,7 @@ def run():
         empty = base / "onlineps-empty"
         empty.mkdir()
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
+        activity_seen, retry_seen = Event(), Event()
 
         def learner(*, cwd, resolve_project, records, question, summary, options, interactive, want_title=False,
                     cancelled=None, progress=None):
@@ -870,6 +897,17 @@ def run():
             if project:
                 assert options['model']=='gpt-6-luna'
                 assert Path(project) == empty and not list(empty.iterdir())
+                if question == '模拟请求限额':
+                    if retry_seen.is_set():
+                        return reply('重试成功。','重试')
+                    status = TurnStatus(progress)
+                    status("item/completed", dict(item=dict(type="agentMessage", phase="commentary",
+                                                           text="正在核对特征编号，稍后会给出一个例子。")))
+                    status("item/started", dict(item=dict(type="commandExecution")))
+                    assert activity_seen.wait(15)
+                    status("error", dict(willRetry=True, error=dict(message="Reconnecting... 1/5")))
+                    assert retry_seen.wait(15)
+                    raise LearningError("You've hit your usage limit.", "usageLimitExceeded", int(time.time())+3600)
                 if question == '等审批时保留这份草稿':
                     interactive('item/commandExecution/requestApproval', dict(
                         cwd=project, command='echo stop', reason='在确认前停止',
@@ -911,7 +949,7 @@ def run():
                             dict(id="gpt-6-luna", label="GPT-6-Luna", efforts=["low","medium"], defaultEffort="medium")]))
         app = Launcher(base / 'Desktop', api)
         try:
-            exercise(app)
+            exercise(app, activity_seen, retry_seen)
         finally:
             api.close()
             app.pool.shutdown()
