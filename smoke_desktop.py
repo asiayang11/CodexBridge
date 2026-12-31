@@ -525,10 +525,17 @@ def exercise(app, activity_seen, retry_seen):
         wait(lambda: js(activity+'?.textContent.includes("正在执行命令")'))
         assert '正在核对特征编号' in js(activity+'.textContent')
         click('#learn-question','保留下一问的草稿')
+        def in_view(selector):
+            return js(locate(selector)+'.getBoundingClientRect().bottom<='+
+                      locate('#learn-scroll')+'.getBoundingClientRect().bottom+1')
+        assert in_view('.learn-pending')
         shot('learning-progress')
+        js(locate('#learn-scroll')+'.scrollTop=150')
         activity_seen.set()
         wait(lambda: js(activity+'?.textContent.includes("正在重试")'))
         assert '1/5' in js(activity+'.textContent')
+        assert abs(js(locate('#learn-scroll')+'.scrollTop')-150)<=1
+        js(locate('#learn-scroll')+'.scrollTop=1e8')
         retry_seen.set()
         present('.learn-entry:last-child .learn-error')
         error = js(locate('.learn-error')+'.textContent')
@@ -536,6 +543,7 @@ def exercise(app, activity_seen, retry_seen):
         assert '额度重置时间' in error and js(locate('.learn-error time')+'!=null')
         assert js(locate('[data-learn=stop]')+'.hidden')
         assert js(locate('#learn-question')+'.value') == '保留下一问的草稿'
+        assert in_view('.learn-error [data-learn=retry]')
         shot('learning-quota')
         learn('retry')
         present('.learn-entry:last-child .learn-answer')

@@ -484,6 +484,15 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
   }
   function refresh(next){
     if(!next.nodes[node.id])return open(next);
+    const view=get('#learn-scroll'), pos=view.scrollTop;
+    const atEnd=view.scrollHeight-view.clientHeight-pos<=8;
+    function follow(){
+      // Let the status or error grow above the composer. Keep the start of
+      // a long reply visible, and never jump when someone scrolled up to read.
+      if(!atEnd)return;
+      const last=get('.learn-entry:last-child');
+      if(last)view.scrollTop+=Math.max(0,last.getBoundingClientRect().top-view.getBoundingClientRect().top);
+    }
     const latest=learningIndex(next);
     const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
     learningApprovals(get('#learn-approvals'),next,node,rpc,notify);
@@ -498,6 +507,7 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     if(![...index.pending].some(changedStatus)){
       space.approvals=next.approvals;
       space.progress=index.progress=next.progress;
+      follow();
       return;
     }
     const changed=index.pending.has(node.id)&&changedStatus(node.id);
@@ -508,11 +518,11 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     graph.update(space,node.id);
     if(!get('#learn-node-title'))showTitle();
     if(changed){
-      const view=get('#learn-scroll'), pos=view.scrollTop;
       get('#learn-log').innerHTML=transcript();
       view.scrollTop=pos;
     }
     controls();
+    follow();
   }
   async function stop(button){
     const message=node.messages.at(-1);
