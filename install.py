@@ -19,11 +19,11 @@ FILES = ("desktop.py", "desktop_api.py", "workspace.py", "cdp_pipe.py", "bridge.
          "project_catalog.py", "transport.py", "space_cli.py",
          "collaboration/__init__.py", "collaboration/service.py", "collaboration/spaces.py",
          "collaboration/coordinator.py", "collaboration/coordination_prompts.py",
+         "collaboration/planning.py", "collaboration/planning_models.py",
          "prompts/coordinator.md", "prompts/refine.md",
          "learning/__init__.py", "learning/service.py", "learning/context.py", "learning/space.py",
          "learning/model.py", "learning/approvals.py", "learning/session.py", "learning/status.py",
          "examples/onlineps.json",
-         "collaboration/planning.py", "collaboration/planning_models.py",
          *("desktop/" + name for name in (*STYLES, *SCRIPTS)))
 HOST = Path("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")
 
@@ -46,7 +46,7 @@ def build(app, python, codex_bin):
     info = dict(CFBundleExecutable=executable.name, CFBundleIdentifier=BUNDLE,
                 CFBundleName="工作空间", CFBundleDisplayName="工作空间",
                 CFBundleDevelopmentRegion="zh-Hans", CFBundlePackageType="APPL",
-                CFBundleShortVersionString=VERSION, CFBundleVersion="13",
+                CFBundleShortVersionString=VERSION, CFBundleVersion="14",
                 LSUIElement=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in FILES:
