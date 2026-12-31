@@ -310,7 +310,7 @@ function learningDestination({fork,newBranch},text,anchor){
 function learningReader({main,get,rpc,notify,tools}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve(), mapView=true, folded=false;
-  const graph=createLearningGraph();
+  const graph=createLearningGraph(), splitter=createLearningSplitter();
   // Keep the main question intact while drafting a side question, even across tab switches.
   const drafts=new Map(), expanded=new Set();
   function draft(){
@@ -330,7 +330,7 @@ function learningReader({main,get,rpc,notify,tools}){
   }
   function pause(){
     if(!live)return saving;
-    live=false;revision++;clearTimeout(timer);graph.destroy();tools.destroy();
+    live=false;revision++;clearTimeout(timer);graph.destroy();splitter.destroy();tools.destroy();
     selection=null;
     return flush();
   }
@@ -414,7 +414,7 @@ function learningReader({main,get,rpc,notify,tools}){
       <span>${esc(node.quote||origin?.question)}</span></div>`;
   }
   function open(data,current=data.active,initial=null){
-    clearTimeout(saveTimer);tools.destroy();
+    clearTimeout(saveTimer);splitter.destroy();tools.destroy();
     live=true;revision++;selection=null;
     space=data;node=data.nodes[current];index=learningIndex(data);
     if(initial)draft().params=initial;
@@ -437,6 +437,7 @@ function learningReader({main,get,rpc,notify,tools}){
         <div id="learn-graph"></div>
         <nav class="learn-tree" aria-label="分支树">${learningOutline(index,node.id)}</nav>
       </aside>
+      <div class="learn-splitter" role="separator" aria-label="调整导航与会话宽度" aria-orientation="vertical" tabindex="0"></div>
       <button type="button" class="learn-shade" data-learn="toggle" aria-label="收起分支树"></button>
       <div class="learn-reading">
         <div class="row learn-bar">
@@ -468,6 +469,7 @@ function learningReader({main,get,rpc,notify,tools}){
         </div>
       </div>
     </div>`;
+    splitter.mount(get('.learn-room'));
     graph.mount(get('#learn-graph'),space,current);
     learningApprovals(get('#learn-approvals'),space,node,rpc,notify);
     composer();
@@ -488,6 +490,7 @@ function learningReader({main,get,rpc,notify,tools}){
   function displayMap(on){
     mapView=on;
     get('.learn-room').classList.toggle('learn-map',on);
+    splitter.refresh();
     get('[data-learn=map]').setAttribute('aria-pressed',String(on));
     get('[data-learn=list]').setAttribute('aria-pressed',String(!on));
     if(!on){
@@ -497,6 +500,7 @@ function learningReader({main,get,rpc,notify,tools}){
   }
   function enlarge(on){
     get('.learn-room').classList.toggle('learn-max',on);
+    splitter.refresh();
     const button=get('[data-learn=expand-map]');
     button.textContent=on?'还原':'展开';
     button.title=on?'还原分栏':'展开导图';
@@ -512,6 +516,7 @@ function learningReader({main,get,rpc,notify,tools}){
       room.classList.toggle('learn-folded',folded);
       room.classList.remove('learn-expanded');
     }
+    splitter.refresh();
   }
   function latestAnswer(n){
     return n.messages.findLast(m=>m.status==='done');
@@ -632,7 +637,7 @@ function learningReader({main,get,rpc,notify,tools}){
     },
     escape(){
       if(!live)return false;
-      if(graph.escape())return true;
+      if(splitter.escape()||graph.escape())return true;
       if(get('.learn-max'))enlarge(false);
       else if(get('.learn-expanded'))toggle();
       else if(selection)resetSelection();

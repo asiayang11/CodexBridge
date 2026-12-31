@@ -21,6 +21,7 @@ FILES = ("desktop.py", "desktop_api.py", "cdp_pipe.py", "bridge.py", "projects.p
          "learning.py", "learning_context.py", "learning_space.py", "learning_model.py",
          "learning_approvals.py", "learning_session.py", "examples/onlineps.json",
          "planning.py", "planning_models.py", "desktop/planning.js", "desktop/activity.js",
+         "desktop/learning_splitter.js", "desktop/learning_splitter.css",
          "desktop/learning_graph.js", "desktop/learning_graph.css",
          "desktop/learning_composer.js", "desktop/learning_composer.css",
          "desktop/learning.js", "desktop/learning.css", "desktop/board.css", "desktop/inject.js", "desktop/board.js")
