@@ -25,6 +25,7 @@ class _Client:
         self.sequence = 0
         self.buffer = bytearray()
         self.early = deque()
+        self.interactive = None
         os.set_blocking(proc.stdin.fileno(), False)
 
     def remaining(self):
@@ -48,6 +49,10 @@ class _Client:
                 obj = json.loads(self.buffer[:end])
                 del self.buffer[:end + 1]
                 if "method" in obj and "id" in obj:
+                    if self.interactive is not None:
+                        result = self.interactive(obj["method"], obj.get("params", {}))
+                        self.send({"id": obj["id"], "result": result})
+                        continue
                     # No UI owns these requests. Even an unexpected request must fail closed.
                     method = obj["method"]
                     if method in ("item/commandExecution/requestApproval",
