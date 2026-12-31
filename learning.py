@@ -1,4 +1,4 @@
-"""Dashboard operations for local learning spaces and asynchronous read-only turns."""
+"""Dashboard operations for local learning spaces and interactive Codex turns."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import math
@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 from threading import Lock
 
-import transport
+import learning_session
+from learning_approvals import Approvals
 from bridge import require, timestamp
 from learning_context import build_context
 from learning_model import answer_question
@@ -40,7 +41,7 @@ def _options(raw):
     model = _text(raw["model"], 160, empty=True)
     effort = _text(raw["effort"], 32, empty=True)
     require(model.isprintable() and effort.isprintable(), "模型和强度不允许换行")
-    require(isinstance(raw["skills"], list) and len(raw["skills"]) <= 4, "每次最多选择四个技能")
+    require(isinstance(raw["skills"], list), "技能列表无效")
     skills = {}
     for item in raw["skills"]:
         require(isinstance(item, dict), "技能格式错误")
@@ -58,7 +59,8 @@ class Learning:
         self.books = Notebooks(base)
         self.catalog = catalog
         self.answer = answer or answer_question
-        self.skills = skills or transport.list_skills
+        self.skills = skills or learning_session.list_skills
+        self.approvals = Approvals()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="learning")
         self.lock = Lock()
         self.closed = False
@@ -66,6 +68,7 @@ class Learning:
     def close(self, wait):
         with self.lock:
             self.closed = True
+        self.approvals.close()
         self.pool.shutdown(wait=wait)
 
     def _project(self, selection):
@@ -102,24 +105,38 @@ class Learning:
         cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
         return cwd
 
+    def _root(self, selection, summary):
+        if selection is None:
+            return None
+        try:
+            return self._project(selection)["root"]
+        except ValueError:
+            # Summarizing saved records still works after a project is removed.
+            if not summary:
+                raise
+            return None
+
     def _skills(self, req):
+        summary = False
         if "space" in req:
             summary = req.pop("summary", False)
             require(type(summary) is bool, "请指定技能使用范围")
             _fields(req, "space")
             book = self.books.read(req["space"])
-            selection, sid = None if summary else book["project"], book["id"]
+            selection, sid = book["project"], book["id"]
         else:
             _fields(req, "project")
             selection, sid = req["project"], "new"
             if selection is not None:
                 require(isinstance(selection, dict), "关联项目格式错误")
                 _fields(selection, "id", "root")
-        project = self._project(selection)
-        cwd = project["root"] if project else str(self._workdir(sid))
-        return dict(skills=self.skills(cwd, text_only=not project))
+        cwd = self._root(selection, summary) or str(self._workdir(sid))
+        return dict(skills=self.skills(cwd))
 
     def handle(self, op, req):
+        if op == "learningRespond":
+            _fields(req, "space", "node", "message", "request", "choice", "values")
+            return self.approvals.respond(**req)
         if op == "learningSkills":
             return self._skills(req)
         options = None
@@ -134,6 +151,9 @@ class Learning:
             if any(_waiting(book)):
                 with self.books.edit(req["space"]) as book:
                     self._recover(book)
+                pending = self.approvals.pending(book["id"])
+                if pending:
+                    return dict(book, approvals=pending)
             return book
         if op == "learningExample":
             _fields(req)
@@ -245,10 +265,16 @@ class Learning:
     def _run(self, sid, nid, mid, lease, project, records, question, summary, options):
         with lease:
             try:
-                resolve = None if summary or not project else lambda: self._project(project)["root"]
+                def resolve():
+                    return self._root(project, summary)
+
+                def interactive(method, params):
+                    return self.approvals.ask(sid, nid, mid, method, params)
+
                 cwd = self._workdir(sid)
                 text, model = self.answer(cwd=cwd, resolve_project=resolve, records=records,
-                                          question=question, summary=summary, options=options)
+                                          question=question, summary=summary, options=options,
+                                          interactive=interactive)
                 result = dict(status="done", answer=_text(text, 120000), model=model)
             except (OSError, RuntimeError, ValueError) as exc:
                 result = dict(status="error", error=str(exc)[:500] or "回答失败，请重试")

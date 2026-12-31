@@ -162,15 +162,14 @@ class LearningAPI(unittest.TestCase):
 
     def test_skills_use_only_notebook_or_registered_project_directory(self):
         seen = []
-        self.api.learning.skills = lambda path, text_only: seen.append((path,text_only)) or []
+        self.api.learning.skills = lambda path: seen.append(path) or []
         self.call("Skills", project=None)
-        self.assertNotEqual(Path(seen[0][0]), self.root)
-        self.assertTrue(seen[0][1])
+        self.assertNotEqual(Path(seen[0]), self.root)
         selection = dict(id="empty", root=str(self.root))
         self.call("Skills", project=selection)
         self.new(project=selection)
         self.call("Skills", space=self.sid)
-        self.assertEqual(seen[1:], [(str(self.root),False)] * 2)
+        self.assertEqual(seen[1:], [str(self.root)] * 2)
         self.projects.clear()
         with self.assertRaises(ValueError):
             self.call("Skills", space=self.sid)
@@ -178,8 +177,7 @@ class LearningAPI(unittest.TestCase):
             self.call("Skills", project=None, cwd="/")
         self.assertEqual(len(seen), 3)
         self.call("Skills", space=self.sid, summary=True)
-        self.assertTrue(seen[-1][1])
-        self.assertNotEqual(Path(seen[-1][0]), self.root)
+        self.assertNotEqual(Path(seen[-1]), self.root)
 
     def test_options_apply_to_selected_turn_and_survive_retry(self):
         skill = dict(id="a" * 64, name="examples")
@@ -204,6 +202,26 @@ class LearningAPI(unittest.TestCase):
         for bad in ([skill,skill], [dict(skill, path="/tmp/SKILL.md")], [dict(skill,id="local")]):
             with self.assertRaises(ValueError):
                 self.call("Ask", space=self.sid, node=root, question="x", options=dict(options, skills=bad))
+
+    def test_live_approval_is_bound_to_message_and_not_persisted(self):
+        def ask(**data):
+            reply = data["interactive"]("item/commandExecution/requestApproval",
+                                        dict(command="echo ephemeral-marker", availableDecisions=["decline"]))
+            return reply["decision"], "test"
+        self.api.learning.answer = ask
+        root = self.new(question="审批演示")
+        for _ in range(200):
+            book = self.call("Get", space=self.sid)
+            if book.get("approvals"):
+                break
+            time.sleep(.01)
+        req, = book["approvals"]
+        self.assertNotIn("ephemeral-marker", str(self.api.learning.books.read(self.sid)))
+        self.call("Respond", space=self.sid, node=root, message=req["message"],
+                  request=req["id"], choice=0, values={})
+        self.wait(root)
+        self.assertNotIn("approvals", self.book)
+        self.assertEqual(self.book["nodes"][root]["messages"][-1]["answer"], "decline")
 
     def test_invalid_turns_are_atomic(self):
         root = self.new()

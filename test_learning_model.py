@@ -27,29 +27,32 @@ class LearningModel(unittest.TestCase):
                                               records=[{"answer": history}],
                                               question="只总结例子" if summary else "继续", summary=summary)
 
-    def test_project_is_used_only_for_explicitly_linked_questions(self):
-        with patch("transport.plan_once", self.fake):
+    def test_native_policy_on_all_turns(self):
+        with patch("learning_session.ask", self.fake):
             self.assertEqual(self.ask(), ("学习笔记", "actual"))
             self.ask(self.project)
             self.ask(self.project, summary=True)
-        self.assertEqual([(r["text_only"], r["cwd"]) for r in self.calls],
-                         [(True, str(self.cwd)), (False, str(self.project)), (True, str(self.cwd))])
+        self.assertEqual([r["cwd"] for r in self.calls], [str(self.cwd), str(self.project), str(self.project)])
+        for r in self.calls:
+            self.assertNotIn("text_only", r)
+            self.assertNotIn("不联网", r["prompt"])
+            self.assertNotIn("禁止调用工具", r["prompt"])
         self.assertIn("只总结例子", self.calls[2]["prompt"])
 
     def test_oversized_answer_includes_first_middle_and_last(self):
         history = "开头" + "一" * 49000 + "中间" + "二" * 49000 + "末尾"
-        with patch("transport.plan_once", self.fake):
+        with patch("learning_session.ask", self.fake):
             self.ask(self.project, history=history)
         self.assertEqual(len(self.calls), 4)
         for c, marker in zip(self.calls, ["开头", "中间", "末尾"]):
             self.assertIn(marker, c["prompt"])
-            self.assertTrue(c["text_only"])
+            self.assertEqual(c["cwd"], str(self.cwd))
         self.assertIn("继续", self.calls[-1]["prompt"])
         self.assertEqual(self.calls[-1]["prompt"].count("学习笔记"), 4)
 
     def test_user_model_on_all_turns_and_skills_only_on_final_answer(self):
         options = dict(model="chosen", effort="high", skills=[dict(id="x", name="explain")])
-        with patch("transport.plan_once", self.fake):
+        with patch("learning_session.ask", self.fake):
             for summary in (True, False):
                 self.calls.clear()
                 result = learning_model.answer_question(cwd=self.cwd, resolve_project=None,
@@ -62,5 +65,5 @@ class LearningModel(unittest.TestCase):
 
     def test_invalid_answer(self):
         for invalid in ("not json", "[]", '{"answer":""}', '{"answer":42}'):
-            with patch("transport.plan_once", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):
+            with patch("learning_session.ask", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):
                 self.ask()

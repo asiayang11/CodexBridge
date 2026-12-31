@@ -641,7 +641,7 @@ def run():
         empty.mkdir()
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
 
-        def learner(*, cwd, resolve_project, records, question, summary, options):
+        def learner(*, cwd, resolve_project, records, question, summary, options, interactive):
             project = resolve_project() if resolve_project else None
             if question=='再举一个例子':
                 assert options==dict(model='gpt-6-luna',effort='low',skills=[dict(id="a"*64,name="explain")])
@@ -658,7 +658,7 @@ def run():
             return "这里的 **视频 ID** 标识这条视频。", "test"
 
         api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation, planner=planner,
-                        learner=learner, skills=lambda cwd,text_only: [
+                        learner=learner, skills=lambda cwd: [
                             dict(id="a"*64,name="explain",description="用一个贴近生活的例子解释概念",scope="user")],
                         models=lambda: dict(default="gpt-6.3-astra", defaultEffort="low", options=[
                             dict(id="gpt-6.3-astra", label="GPT-6.3-Astra", efforts=["low","medium","high"], defaultEffort="low"),
