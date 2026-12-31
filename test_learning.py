@@ -170,6 +170,41 @@ class LearningAPI(unittest.TestCase):
     def waiting_message(self, node):
         return self.call("Get", space=self.sid)["nodes"][node]["messages"][-1]["id"]
 
+    def test_delete_branch_requires_confirmation_and_current_scope(self):
+        root = self.new(question="主线")
+        child = self.fork(root, self.wait(root), "分支")
+        deep = self.fork(child, self.wait(child), "下一层")
+        self.wait(deep)
+        req = dict(space=self.sid, node=child, parent=root, mode="promote",
+                   descendants=[deep], confirm=True)
+        for invalid in (dict(confirm=1), dict(parent=deep), dict(descendants=[]),
+                        dict(node=root, parent=""), dict(mode="other")):
+            with self.assertRaises(ValueError):
+                self.call("DeleteNode", **dict(req, **invalid))
+        self.assertEqual(self.call("Get", space=self.sid), self.book)
+        book = self.call("DeleteNode", **req)
+        self.assertEqual(book["nodes"][deep]["parent"], root)
+        self.call("Ask", space=self.sid, node=deep, question="再问")
+        self.wait(deep)
+        self.assertEqual([r["question"] for r in self.calls[-1]["records"]], ["主线", "下一层"])
+        book = self.call("DeleteNode", **dict(req, node=deep, descendants=[], mode="subtree"))
+        self.assertEqual((book["active"], list(book["nodes"])), (root, [root]))
+
+    def test_delete_space_while_stopped_worker_is_exiting(self):
+        root = self.new(question="阻塞", project=dict(id="empty", root=str(self.root)))
+        req = dict(space=self.sid, name="新主题", nodes=[root], confirm=True)
+        with self.assertRaisesRegex(ValueError, "正在回答"):
+            self.call("DeleteSpace", **req)
+        self.call("Stop", space=self.sid, node=root, message=self.waiting_message(root))
+        with self.assertRaisesRegex(ValueError, "确认"):
+            self.call("DeleteSpace", **dict(req, confirm=False))
+        self.call("DeleteSpace", **req)
+        self.release.set()
+        self.api.learning.pool.shutdown(wait=True)
+        self.assertEqual(self.call("List")["spaces"], [])
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(list(self.api.learning.books.folder.glob("running-*")), [])
+
     def test_retry_does_not_change_preexisting_branch(self):
         root = self.new(question="失败")
         failed = self.wait(root, "error")

@@ -11,7 +11,7 @@ from learning_approvals import Approvals
 from bridge import require, timestamp
 from learning_context import build_context
 from learning_model import answer_question
-from learning_space import Notebooks, branch, example_space, new_space, preview_title, turn
+from learning_space import Notebooks, branch, delete_branch, example_space, new_space, preview_title, turn
 
 
 def _text(value, limit=80, *, empty=False):
@@ -176,6 +176,20 @@ class Learning:
 
         require("space" in req, "请选择学习空间")
         sid = _text(req.pop("space"))
+        if op == "learningDeleteNode":
+            _fields(req, "node", "parent", "mode", "descendants", "confirm")
+            require(req["confirm"] is True, "请先确认删除分支")
+            with self.books.edit(sid) as book:
+                self._recover(book)
+                require(_node(book, req["node"])["parent"] == req["parent"],
+                        "父分支已变化，请重新确认")
+                delete_branch(book, req["node"], req["mode"], req["descendants"])
+            return book
+        if op == "learningDeleteSpace":
+            _fields(req, "name", "nodes", "confirm")
+            require(req["confirm"] is True, "请先确认删除空间")
+            self.books.delete(sid, req["name"], req["nodes"])
+            return {}
         if op == "learningStop":
             _fields(req, "node", "message")
             nid, mid = _text(req["node"]), _text(req["message"])
