@@ -3,6 +3,7 @@
 function createLearningTools({main,rpc,notify}){
   const doc=main.ownerDocument, win=doc.defaultView, root=main.getRootNode();
   const titles={model:'模型',effort:'推理强度',skills:'技能'};
+  const scopes={user:'个人',repo:'当前项目',system:'系统',admin:'组织'};
   let host,input,options,panel,session,anchor,source,models,skills,token;
   let kind='',active=-1;
 
@@ -80,7 +81,7 @@ function createLearningTools({main,rpc,notify}){
       const query=(token?.query??panel.querySelector('.tool-search').value).trim().toLowerCase().replace(/^\$/,'');
       const matches=skills.data.filter(s=>(s.name+' '+s.description).toLowerCase().includes(query));
       return matches.sort((a,b)=>Number(b.name.toLowerCase().startsWith(query))-Number(a.name.toLowerCase().startsWith(query)))
-        .map(s=>({id:s.id,label:s.name,detail:s.description}));
+        .map(s=>({id:s.id,label:s.name,detail:s.description,scope:scopes[s.scope]}));
     }
     if(kind==='model')return [{id:'',label:'跟随 Codex',detail:models.data.default},...models.data.options];
     const {levels,effort}=current();
@@ -109,11 +110,11 @@ function createLearningTools({main,rpc,notify}){
       return;
     }
     let selected=0;
-    box.innerHTML=items.map(({id,label,detail},i)=>{
+    box.innerHTML=items.map(({id,label,detail,scope},i)=>{
       const checked=picking?options.skills.some(s=>s.id===id):id===options[kind];
       if(checked&&!picking)selected=i;
       return `<button type="button" role="option" aria-selected="${checked}" data-${picking?'skill':kind}="${esc(id)}">
-        <span>${esc(label||id)}${detail?`<small>${esc(detail)}</small>`:''}</span>
+        <span title="${esc(detail||label||id)}">${esc(label||id)}${scope?`<em>${esc(scope)}</em>`:''}${detail?`<small>${esc(detail)}</small>`:''}</span>
         ${checked?icon('check'):''}</button>`;
     }).join('');
     highlight(selected);
@@ -203,6 +204,7 @@ function createLearningTools({main,rpc,notify}){
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
       e.preventDefault();
       highlight(active+(e.key==='ArrowUp'?-1:1));
+      if(e.target.matches('[role=option]'))panel.querySelector('.highlight')?.focus({preventScroll:true});
     }else if(e.key==='Enter'){
       if(e.target.hasAttribute('data-refresh')||e.target.hasAttribute('role'))return;
       e.preventDefault();e.stopPropagation();
@@ -247,6 +249,9 @@ function createLearningTools({main,rpc,notify}){
     input.addEventListener('keydown',keys,{signal});
     host.addEventListener('click',e=>{if(e.isTrusted)select(e.target.closest('button'));},{signal});
     host.addEventListener('keydown',keys,{signal});
+    panel.addEventListener('focusin',e=>{
+      if(e.target.matches('[role=option]'))highlight([...panel.querySelectorAll('[role=option]')].indexOf(e.target));
+    },{signal});
     for(const type of ['pointerdown','focusin'])root.addEventListener(type,e=>{
       if(!host.contains(e.target)&&!(token&&e.target===input&&type==='focusin'))close();
     },{capture:true,signal});

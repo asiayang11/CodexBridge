@@ -36,3 +36,4 @@
 @container learn-tools (max-width:240px){
   .tool-strip [data-tool=skills] span{display:none}
 }
+.tool-items [data-skill] em{display:inline-block;color:var(--muted);background:var(--sub);font-size:11px;margin-left:7px;padding:1px 5px}
