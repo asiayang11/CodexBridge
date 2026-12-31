@@ -59,7 +59,7 @@ python3 -B install.py --launch
 
 ## 开发与反馈
 
-- [开发验证](docs/安装与维护.md#开发验证) · [项目协作设计](docs/PRD.md) · [实现调研](docs/调研.md) · [仓库内的 `$bridge` 技能](.agents/skills/bridge/SKILL.md)
+- [架构与扩展指南](docs/架构.md) · [开发验证](docs/安装与维护.md#开发验证) · [项目协作设计](docs/PRD.md) · [实现调研](docs/调研.md) · [仓库内的 `$bridge` 技能](.agents/skills/bridge/SKILL.md)
 - [反馈问题](https://github.com/asiayang11/CodexBridge/issues)时，请附 macOS、桌面应用和 Codex CLI 版本、复现步骤及预期结果。请先隐去截图和日志中的项目路径、对话内容及凭据。
 
 ## 许可证
