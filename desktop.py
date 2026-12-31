@@ -26,12 +26,21 @@ def eligible(url):
             not any(x in unquote(url) for x in ("global-dictation", "avatar-overlay")))
 
 
+# One ordered allowlist for both the isolated world and the installed application.
+STYLES = ("board.css", "learning/styles.css", "learning/graph.css",
+          "learning/composer.css", "learning/splitter.css")
+SCRIPTS = ("activity.js", "dialog.js", "planning.js",
+           "learning/graph.js", "learning/composer.js", "learning/splitter.js",
+           "learning/transcript.js", "learning/approvals.js", "learning/library.js",
+           "learning/reader.js", "board.js", "inject.js")
+
+
 def assets():
-    folder = HERE / "desktop"
-    # Only static resources bundled with this repository become script source.
+    def bundle(names):
+        return "\n".join((HERE / "desktop" / name).read_text(encoding="utf-8") for name in names)
+
     return ("(()=>{\nconst title=" + json.dumps(LABEL) + ",css=" +
-            json.dumps("\n".join((folder / f).read_text() for f in ("board.css", "learning.css", "learning_graph.css", "learning_composer.css", "learning_splitter.css"))) + ";\n" +
-            "\n".join((folder / f).read_text() for f in ("activity.js", "dialog.js", "planning.js", "learning_graph.js", "learning_composer.js", "learning_splitter.js", "learning.js", "board.js", "inject.js")) + "\n})()")
+            json.dumps(bundle(STYLES)) + ";\n" + bundle(SCRIPTS) + "\n})()")
 
 
 class Launcher:

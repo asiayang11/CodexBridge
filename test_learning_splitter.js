@@ -16,7 +16,7 @@ const env=vm.createContext({
     removeItem:key=>values.delete(key)
   }
 });
-vm.runInContext(fs.readFileSync(__dirname+'/desktop/learning_splitter.js','utf8'),env);
+vm.runInContext(fs.readFileSync(__dirname+'/desktop/learning/splitter.js','utf8'),env);
 const classes=new Set(['learn-map']), attrs={};
 const aside={
   style:{},

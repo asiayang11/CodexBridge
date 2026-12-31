@@ -11,6 +11,12 @@ from desktop import VERSION, workspace_profile
 
 
 class Packaging(unittest.TestCase):
+    def test_every_desktop_asset_ships_exactly_once(self):
+        assets = {str(path.relative_to(install.ROOT)) for path in (install.ROOT / "desktop").rglob("*")
+                  if path.suffix in (".js", ".css")}
+        self.assertCountEqual(assets, [name for name in install.FILES if name.startswith("desktop/")])
+        self.assertEqual(install.SCRIPTS[-1], "inject.js")
+
     def test_open_during_upgrade_does_not_take_over_a_live_profile(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
