@@ -73,7 +73,7 @@ function learningIndex(space){
     counts.set(node.parent,(counts.get(node.parent)||0)+(counts.get(node.id)||0)+Number(ready));
   }
   const waiting=new Set((space.approvals||[]).map(r=>r.node));
-  return {tree,counts,pending,anchors,waiting,rootTitle:learningNodeTitle(space,space.nodes[space.root])};
+  return {tree,counts,pending,anchors,waiting,progress:space.progress,rootTitle:learningNodeTitle(space,space.nodes[space.root])};
 }
 
 function learningOutline(index,current){
@@ -111,18 +111,55 @@ function learningCopy(message,role){
     </svg></button>`;
 }
 
+function learningElapsed(created){
+  const seconds=Math.floor((Date.now()-Date.parse(created))/1000);
+  if(!(seconds>=3))return '';
+  return seconds<60?seconds+' 秒':Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
+}
+
+function learningPending(m,progress,waiting){
+  const label=waiting?'等待确认':progress?.label||(m.kind==='summary'?'正在整理总结':'正在处理');
+  return `${progress?.commentary?`<div class="learn-message learn-commentary">${learningMarkdown(progress.commentary)}</div>`:''}
+    <div class="row learn-activity">
+      <span role="status" class="${waiting?'':'learn-shimmer'}">${esc(label)}</span>
+      <small aria-hidden="true">${esc(learningElapsed(m.created))}</small>
+    </div>
+    ${!waiting&&progress?.detail?`<p>${esc(progress.detail)}</p>`:''}`;
+}
+
+function learningFailure(m){
+  const titles={
+    usageLimitExceeded:'已达到 Codex 使用限额',rateLimitExceeded:'已达到请求频率上限',
+    contextWindowExceeded:'已超出模型的上下文窗口',sessionBudgetExceeded:'已达到会话预算上限',
+    projectSpendLimitExceeded:'已达到项目支出上限',organizationSpendLimitExceeded:'已达到组织支出上限',
+    apiKeySpendLimitExceeded:'已达到 API 密钥支出上限',serverOverloaded:'服务器繁忙',
+    unauthorized:'身份验证失败',modelNotFound:'找不到所选模型',sandboxError:'沙箱执行出错',
+    httpConnectionFailed:'连接失败',responseStreamDisconnected:'连接已断开'
+  };
+  const title=Object.hasOwn(titles,m.errorCode)?titles[m.errorCode]:'';
+  const date=Number.isSafeInteger(m.resetAt)?new Date(m.resetAt*1000):null;
+  const reset=date&&Number.isFinite(date.getTime())?date.toLocaleString('zh-CN',
+    {month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'';
+  return `<div class="learn-error" role="alert">
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <circle cx="10" cy="10" r="8"/><path d="M10 6v4.5m0 3v.25" stroke-linecap="round"/></svg>
+    <div>${title?`<strong>${esc(title)}</strong>`:''}
+      <p>${esc(m.error||'未能完成这次回答')}</p>
+      ${reset?`<small>额度重置时间为 <time datetime="${date.toISOString()}">${esc(reset)}</time></small>`:''}
+      ${learnButton('retry','重试','refresh','light',m.id)}
+    </div></div>`;
+}
+
 function learningEntry(m,index,expanded,waiting){
   const summary=m.kind==='summary', children=index.anchors.get(m.id)||[];
   let content;
   if(m.status==='pending'){
-    const status=waiting?'等待确认，请查看输入框上方的请求。':(summary?'正在整理总结':'正在回答')+'，可以先读其他分支。';
-    content=`<p class="thinking learn-pending" role="status">${status}</p>`;
+    content=`<div class="learn-pending">${learningPending(m,index.progress?.[m.id],waiting)}</div>`;
   }else if(m.status==='stopped'){
     content=`<div class="row learn-stopped"><small role="status">已停止生成</small>
       ${learnButton('retry','重试','refresh','link',m.id)}</div>`;
   }else if(m.status==='error'){
-    content=`<div class="learn-error" role="alert"><p class="red">${esc(m.error)||'暂时无法回答'}</p>
-      ${learnButton('retry','重试','refresh','light',m.id)}</div>`;
+    content=learningFailure(m);
   }else{
     content=`<div class="learn-answer learn-message" aria-label="Codex 回复" data-answer="${esc(m.id)}">${learningMarkdown(m.answer)}</div>
       <div class="row learn-entry-tools">
@@ -450,8 +487,17 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     const latest=learningIndex(next);
     const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
     learningApprovals(get('#learn-approvals'),next,node,rpc,notify);
+    // Leave drafts, selection, approval fields and the map intact on activity ticks.
+    const pending=get('.learn-pending'), msg=node.messages.at(-1);
+    if(pending&&!changedStatus(node.id)){
+      const progress=next.progress?.[msg.id];
+      if(JSON.stringify(progress)!==JSON.stringify(space.progress?.[msg.id])){
+        pending.innerHTML=learningPending(msg,progress,latest.waiting.has(node.id));
+      }else pending.querySelector('.learn-activity small').textContent=learningElapsed(msg.created);
+    }
     if(![...index.pending].some(changedStatus)){
       space.approvals=next.approvals;
+      space.progress=index.progress=next.progress;
       return;
     }
     const changed=index.pending.has(node.id)&&changedStatus(node.id);
@@ -498,7 +544,7 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
         if(live&&mark===revision)notify(e.message,true);
       }
       if(live&&mark===revision)poll();
-    },1800);
+    },1000);
   }
   function transcript(){
     if(!node.messages.length)return `<div class="learn-start"><h2>${esc(space.name)}</h2>
@@ -518,15 +564,15 @@ function learningReader({main,get,rpc,notify,tools,askDelete}){
     for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
     const send=get('[data-learn="send"]'), target=get('#learn-target');
     get('[data-learn="stop"]').hidden=!pending;
-    send.hidden=pending&&!fork;
-    send.disabled=(!fork&&pending)||!input.value.trim();
+    send.hidden=pending&&!fork&&mode!=='branch';
+    send.disabled=send.hidden||!input.value.trim();
     send.setAttribute('aria-label',mode==='branch'||fork?'新建分支并发送':mode==='summary'?'总结':'发送');
     target.hidden=!!fork||mode==='summary'||!latestAnswer(node);
     target.value=mode==='branch'?'branch':'stay';
     input.placeholder=fork?'从引用的回答继续追问…':mode==='branch'?'提问将在右侧新建分支，输入 $ 选择技能…':
       !node.messages.length?'提问，输入 $ 选择技能…':'继续当前会话…';
     const hint=get('#learn-mode');
-    hint.textContent=fork?'新建分支':index.waiting.has(node.id)?'等待确认':pending?'回答中…':mode==='summary'?'总结当前会话和已完成的子分支':'';
+    hint.textContent=fork?'新建分支':index.waiting.has(node.id)?'等待确认':!pending&&mode==='summary'?'总结当前会话和已完成的子分支':'';
     hint.hidden=!hint.textContent;
   }
   function composer(){

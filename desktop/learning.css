@@ -33,8 +33,21 @@
 .learn-point{position:relative;padding-left:19px}
 .learn-point+.learn-point{margin-top:4px}
 .learn-point:before{content:"";position:absolute;left:5px;top:.76em;width:4px;height:4px;background:currentColor;border-radius:50%}
-.learn-error,.learn-scope{display:flex;align-items:center;gap:8px;justify-content:space-between}
-.learn-scope{color:var(--accent);font-size:12px;justify-content:start;margin-bottom:5px}
+.learn-scope{display:flex;align-items:center;gap:8px;color:var(--accent);font-size:12px;margin-bottom:5px}
+.learn-activity{font-size:14px;color:var(--muted);gap:8px}
+.learn-activity small{font-size:12px;font-variant-numeric:tabular-nums}
+.learn-pending>p{margin-top:5px;user-select:text}
+.learn-commentary{margin-bottom:15px}
+@media(prefers-reduced-motion:no-preference){
+  .learn-shimmer{background:linear-gradient(100deg,var(--muted) 30%,var(--ink) 48%,var(--muted) 66%) 100% 0 / 260% 100%;
+    color:transparent;background-clip:text;animation:learn-working 2.1s linear infinite}
+  @keyframes learn-working{to{background-position:-60% 0}}
+}
+.learn-error{display:flex;align-items:start;gap:9px;line-height:1.6;user-select:text}
+.learn-error>svg{color:var(--danger);margin-top:3px}
+.learn-error p{white-space:pre-wrap;color:var(--ink);font-size:14px}
+.learn-error strong+p,.learn-error small{display:block;margin-top:4px;color:var(--muted);font-size:13px}
+.learn-error button.light{display:flex;margin-top:12px;padding:6px 11px}
 .learn-entry-tools{margin:10px 0 0 -6px;flex-wrap:wrap;gap:5px}
 .learn-entry-tools [data-learn=fork]{color:var(--muted);padding-inline:5px}
 .learn-entry-tools [data-learn=fork]:hover{color:var(--accent)}
