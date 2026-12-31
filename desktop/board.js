@@ -1,32 +1,3 @@
-// All user, repository and worker strings pass through esc before entering markup.
-const esc = text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const lines={
-  chat:'<path d="M21 11.5a9 9 0 0 1-9.5 9 10 10 0 0 1-4-.9L3 21l1.4-4.4a9 9 0 1 1 16.6-5.1Z"/><path d="M8 10h8M8 14h5"/>',
-  send:'<path d="M12 20V4m-7 7 7-7 7 7"/>',
-  spark:'<path d="m10 3 2.3 6.7L19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3L10 3Zm9-2v6m-3-3h6"/>',
-  layers:'<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
-  plus:'<path d="M5 12h14M12 5v14"/>',
-  search:'<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
-  archive:'<path d="M3 4h18v4H3zM5 8v12h14V8m-9 4h4"/>',
-  close:'<path d="m6 6 12 12M6 18 18 6"/>',
-  folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/>',
-  board:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/>',
-  down:'<path d="m6 9 6 6 6-6"/>',right:'<path d="m9 6 6 6-6 6"/>',
-  back:'<path d="m10 5-7 7 7 7M3 12h18"/>',
-  refresh:'<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>',
-  edit:'<path d="m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z"/>',
-  check:'<path d="m4 12 5 5L20 6"/>',
-  branch:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 8.5V11a3 3 0 0 1-3 3h-5a4 4 0 0 0-3 2"/>',
-  space:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>'
-};
-function icon(name,size=16) {return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${lines[name]}</svg>`;}
-function btn(action,label,symbol='',tone='',id='',disabled=false) {
-  return `<button type="button" class="${tone}" data-act="${action}" data-id="${esc(id)}" ${disabled?'disabled':''}>${symbol?icon(symbol):''}${esc(label)}</button>`;
-}
-function mini(action,tip,symbol,id='') {
-  return `<button type="button" class="mini" title="${esc(tip)}" aria-label="${esc(tip)}" data-act="${action}" data-id="${esc(id)}">${icon(symbol,17)}</button>`;
-}
-const baseName=p=>p.split('/').pop();
 const states={todo:'待规划',planning:'规划中',planned:'待审方案',running:'执行中',review:'自测通过',access_confirmed:'访问成功（人工确认）',blocked:'阻塞',stale:'待复核'};
 const lanes=['待规划','进行中','待验收','已完成'];
 function stage(f){
@@ -40,22 +11,10 @@ function involved(f){
   return [...new Set([...Object.keys(f.tasks),...(f.planning?.candidates||[]).map(c=>c.target),
     ...(f.planning?.findings||[]).map(r=>r.target)])];
 }
-function createBoard(root,rpc,close){
-  const get=s=>root.querySelector(s);
+function collaborationController({root,get,rpc,notify,execute,main,context,layer,isBusy}){
   const all=s=>Array.from(root.querySelectorAll(s));
-  let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',busy=false,poll=0;
-  let epoch=0,active=true,noticeTimer,query='',filter='',lastCatalog=null;
-  let studying=false,resumeStudy=false;
-  root.innerHTML=`<div class="app"><header>
-    <button data-act="home" class="crumb" title="返回当前应用的空间列表">${icon('layers',20)}<span>${esc(title)}</span></button>
-    <nav class="apps" aria-label="切换应用">
-      <button data-act="collaborate" aria-pressed="true">${icon('board')}项目协作</button>
-      <button data-act="learn" aria-pressed="false">${icon('branch')}分支学习</button>
-    </nav>
-    <div id="project-context"></div><i></i>${mini('exit','返回 Codex','close')}
-    </header><main></main><main id="learn-main" hidden></main>
-    <div id="layer"></div><div id="notice" role="status"></div></div>`;
-  const main=get('main'),layer=get('#layer'),toast=get('#notice');
+  let spaces=[],catalog=[],space=null,features={},projects=[],capabilities=[],capabilityState={},screen='home',focusId='',poll=0;
+  let epoch=0,active=false,query='',filter='',lastCatalog=null;
   function switchPanel(name){
     screen=name;
     all('.tab').forEach(el=>el.classList.toggle('on',el.dataset.act===(name==='board'?'tasks':name)));
@@ -70,34 +29,8 @@ function createBoard(root,rpc,close){
     async reload(){load(await rpc({op:'list',space:space.id}));render();},
     openForm:p=>form('',false,p),openFeature:detail,values:formValues,fill:fillDraft,
     confirmWrite(p){focusId=p.fid;return confirmation(p.action,'',p);}});
-  function notify(message,danger=false){
-    clearTimeout(noticeTimer);toast.textContent=message;
-    toast.className=danger?'bad':'ok';
-    noticeTimer=setTimeout(()=>toast.className='',danger?7000:3000);
-  }
-  const studyMain=get('#learn-main');
-  const study=learningController({main:studyMain,get,rpc,notify,execute});
   function header(extra=''){
-    get('#project-context').innerHTML=extra?icon('right',14)+extra:'';
-  }
-  async function application(learn){
-    if(learn===studying||layer.childElementCount)return;
-    if(studying)study.pause();
-    studying=learn;
-    epoch++;
-    main.hidden=learn;
-    studyMain.hidden=!learn;
-    get('#project-context').hidden=learn;
-    get('[data-act=learn]').setAttribute('aria-pressed',String(learn));
-    get('[data-act=collaborate]').setAttribute('aria-pressed',String(!learn));
-    if(learn)return study.show();
-    if(!main.childElementCount)return home();
-    if(screen==='home')return home();
-    // Keep the project DOM intact, including unsent prompts and configuration edits.
-    if(space&&screen!=='config'){
-      load(await rpc({op:'list',space:space.id}));
-      render();
-    }
+    context.innerHTML=extra?icon('right',14)+extra:'';
   }
   function dismiss(){layer.replaceChildren();main.inert=false;focusId='';}
   function modal(label,body,drawer=false){
@@ -105,18 +38,6 @@ function createBoard(root,rpc,close){
     layer.innerHTML=`<div class="veil"><section role="dialog" aria-modal="true" aria-label="${esc(label)}" class="${drawer?'drawer':'modal'}">
       <div class="top"><h2>${esc(label)}</h2>${mini('dismiss','关闭','close')}</div>${body}</section></div>`;
     get('.top button')?.focus({preventScroll:true});
-  }
-  async function execute(fn){
-    if(busy)return;
-    busy=true;get('.app').setAttribute('aria-busy','true');
-    try{await fn();}catch(e){notify(e.message,true);}
-    finally{
-      busy=false;get('.app').removeAttribute('aria-busy');
-      if(resumeStudy){
-        resumeStudy=false;
-        if(active&&studying)execute(study.show);
-      }
-    }
   }
   function page(name){epoch++;screen=name;dismiss();main.scrollTop=0;query='';filter='';}
   let choices=[],defaults='',defaultEffort='',settings={},catalogRequest=null,modelError='';
@@ -678,12 +599,12 @@ function createBoard(root,rpc,close){
     notify(['autoplan','plan','run','revise'].includes(payload.op)?'已下发，结果将自动更新':'已保存');
   }
   async function update(force=false){
-    if(!active||studying||!space||!['board','projects','closed','chat'].includes(screen))return;
-    if(!busy)await talk.poll();
-    if(!active||studying||!space||!['board','projects','closed','chat'].includes(screen))return;
-    if(!force&&(busy||(layer.childElementCount&&!get('.drawer'))))return;
+    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
+    if(!isBusy())await talk.poll();
+    if(!active||!space||!['board','projects','closed','chat'].includes(screen))return;
+    if(!force&&(isBusy()||(layer.childElementCount&&!get('.drawer'))))return;
     const now=epoch,reply=await rpc({space:space.id,op:force?'refresh':'list'});
-    if(!active||now!==epoch||(!force&&(busy||(layer.childElementCount&&!get('.drawer')))))return;
+    if(!active||now!==epoch||(!force&&(isBusy()||(layer.childElementCount&&!get('.drawer')))))return;
     if(JSON.stringify(settings)!==JSON.stringify(reply.models)||JSON.stringify(features)!==JSON.stringify(reply.features)||JSON.stringify(projects)!==JSON.stringify(reply.projects)||
        JSON.stringify(capabilities)!==JSON.stringify(reply.capabilities||[])||JSON.stringify(capabilityState)!==JSON.stringify(reply.capabilityState||{})){
       load(reply);render();
@@ -693,7 +614,7 @@ function createBoard(root,rpc,close){
     if(force)notify('已更新任务和工作区状态');
   }
   root.addEventListener('click',event=>{
-    if(!event.isTrusted)return;
+    if(!active||!event.isTrusted)return;
     const historyFilter=event.target.closest('button[data-history]');
     if(historyFilter)return filterHistory(historyFilter.closest('.activity'),historyFilter.dataset.history);
     const tab=event.target.closest('button[data-panel]');
@@ -708,14 +629,11 @@ function createBoard(root,rpc,close){
     }
     const button=event.target.closest('button[data-act]');if(!button||button.disabled)return;
     const {act,id}=button.dataset;
-    if(act==='exit'){close();return;}
     execute(async()=>{
       switch(act){
         case 'models':return modelSettings();
         case 'save-models':return saveModels();
-        case 'learn':return application(true);
-        case 'collaborate':return application(false);
-        case 'home':return studying?study.home():home();
+        case 'home':return home();
         case 'new-space':return configure();
         case 'config':return configure(spaces.find(s=>s.id===id));
         case 'reload-catalog':return fetchProjects();
@@ -753,18 +671,20 @@ function createBoard(root,rpc,close){
     });
   });
   root.addEventListener('keydown',e=>{
-    if(!e.isTrusted||e.isComposing||e.key!=='Enter'||!(e.metaKey||e.ctrlKey))return;
+    if(!active||!e.isTrusted||e.isComposing||e.key!=='Enter'||!(e.metaKey||e.ctrlKey))return;
     if(['say','refine-input'].includes(e.target.id)){
       e.preventDefault();execute(()=>talk.action(e.target.id==='say'?'send':'refine'));
     }
   });
   root.addEventListener('input',({target:t})=>{
+    if(!active)return;
     if(t.id==='q'){query=t.value;render();}
     if(t.id==='capability-note')capabilityControls();
     if(t.id==='find-project')filterCatalog();
     if(t.id==='space-name'&&get('#no-project'))updateSelection();
   });
   root.addEventListener('change',({target:t})=>{
+    if(!active)return;
     if(t.closest('[data-picker]'))syncPickers();
     if(t.id==='round'){const index=Number(t.value);layer.replaceChildren();detail(focusId,index);}
     if(t.id==='switch')execute(()=>enter(t.value));
@@ -781,22 +701,23 @@ function createBoard(root,rpc,close){
     }
   });
   return {
-    show(){
+    home,
+    async show(){
       active=true;clearInterval(poll);
-      if(studying&&busy)resumeStudy=true;
-      else if(studying)execute(study.show);
-      else if(!main.childElementCount)execute(home);
-      else if(!layer.childElementCount&&screen==='home')execute(home);
-      else if(!layer.childElementCount)update().catch(e=>notify(e.message,true));
       poll=setInterval(()=>update().catch(e=>notify(e.message,true)),2500);
+      if(layer.childElementCount)return;
+      if(!main.childElementCount||screen==='home')return home();
+      if(space&&screen!=='config'){
+        load(await rpc({op:'list',space:space.id}));
+        render();
+      }
     },
-    pause(){active=false;clearInterval(poll);if(studying)study.pause();},
+    pause(){active=false;epoch++;clearInterval(poll);},
     escape(){
-      if(busy)return;
-      if(studying&&study.escape())return;
-      if(!layer.childElementCount)return close();
-      if(get('[data-act=back]')&&focusId&&features[focusId])return detail(focusId);
-      dismiss();
+      if(!layer.childElementCount)return false;
+      if(get('[data-act=back]')&&focusId&&features[focusId])detail(focusId);
+      else dismiss();
+      return true;
     }
   };
 }

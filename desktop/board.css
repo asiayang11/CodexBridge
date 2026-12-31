@@ -350,10 +350,10 @@ em.cap-old{color:var(--gold);background:color-mix(in srgb,var(--gold) 9%,transpa
 header .apps{display:flex;gap:3px;flex:none;padding:3px;border-radius:11px;background:var(--sub);margin-left:8px}
 header .apps button{min-height:30px;padding:6px 12px}
 header .apps [aria-pressed=true]{color:var(--ink);background:var(--bg);box-shadow:0 1px 4px #1517201c;font-weight:590}
-#project-context{display:flex;align-items:center;gap:3px;margin-left:5px;overflow:hidden}
-#project-context:empty{display:none}
-#project-context select{max-width:100%;flex:1;text-overflow:ellipsis}
-#project-context strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-context{display:flex;align-items:center;gap:3px;margin-left:5px;overflow:hidden}
+.app-context:empty{display:none}
+.app-context select{max-width:100%;flex:1;text-overflow:ellipsis}
+.app-context strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @container(max-width:650px){
   header .crumb span{display:none}
   header .apps{margin-left:0}
@@ -362,5 +362,5 @@ header .apps [aria-pressed=true]{color:var(--ink);background:var(--bg);box-shado
 }
 @container(max-width:450px){
   header{padding:0 6px;gap:2px}
-  #project-context svg,#project-context strong{display:none}
+  .app-context svg,.app-context strong{display:none}
 }

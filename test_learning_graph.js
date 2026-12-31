@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm');
 const graph=vm.createContext({});
-for(const file of ['board','learning/transcript','learning/library','learning/reader','learning/graph']){
+for(const file of ['ui','learning/transcript','learning/library','learning/reader','learning/graph']){
   vm.runInContext(fs.readFileSync(__dirname+'/desktop/'+file+'.js','utf8'),graph);
 }
 

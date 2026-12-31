@@ -29,10 +29,10 @@ def eligible(url):
 # One ordered allowlist for both the isolated world and the installed application.
 STYLES = ("board.css", "learning/styles.css", "learning/graph.css",
           "learning/composer.css", "learning/splitter.css")
-SCRIPTS = ("activity.js", "dialog.js", "planning.js",
+SCRIPTS = ("ui.js", "activity.js", "dialog.js", "planning.js",
            "learning/graph.js", "learning/composer.js", "learning/splitter.js",
            "learning/transcript.js", "learning/approvals.js", "learning/library.js",
-           "learning/reader.js", "board.js", "inject.js")
+           "learning/reader.js", "board.js", "workspace.js", "inject.js")
 
 
 def assets():

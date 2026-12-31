@@ -306,8 +306,10 @@ def exercise(app, activity_seen, retry_seen):
         click('[data-graph=focus]')
         time.sleep(.25)
         click('#learn-graph [data-learn=graph-fork]')
-        present('.learn-quote')
+        present('#learn-main .learn-quote')
+        assert js('__test.querySelectorAll("#learn-context").length') == 1
         learn('cancel-fork')
+        assert not js(locate('.learn-quote') + '!=null')
         learn('questions')
         learn('locate')
         assert "FID" in js(locate('.learn-bar strong') + '.textContent')
@@ -331,7 +333,12 @@ def exercise(app, activity_seen, retry_seen):
         click('#learn-selection [data-learn=fork]')
         assert 'OnlinePS' in js(locate('.learn-quote')+'.textContent')
         learn('cancel-fork')
+        def check_main_draft():
+            value = js(locate('#learn-question') + '.value')
+            assert value == '先留在主线的草稿', repr(value)
+
         click('#learn-question','先留在主线的草稿')
+        check_main_draft()
         learn('fork')
         click('#learn-question','这个例子中的视频 ID 代表什么？')
         js(locate('#learn-scroll') + '.scrollTop=92')
@@ -375,12 +382,12 @@ def exercise(app, activity_seen, retry_seen):
         assert js(locate('#learn-target')+'.value') == 'stay'
         learn('parent')
         assert abs(js(locate('#learn-scroll') + '.scrollTop')-saved) <= 1
-        assert js(locate('#learn-question') + '.value') == '先留在主线的草稿'
+        check_main_draft()
         assert js('__test.querySelectorAll("#learn-log article").length') == 4
         click('collaborate')
         click('learn')
         present('#learn-question')
-        assert js(locate('#learn-question') + '.value') == '先留在主线的草稿'
+        check_main_draft()
         click('home')
         learn('new')
         click('#learn-name','全新空项目测试')
