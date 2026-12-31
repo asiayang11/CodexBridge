@@ -2,6 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import math
+import re
+
+import transport
 from pathlib import Path
 from threading import Lock
 
@@ -32,11 +35,31 @@ def _waiting(book):
             yield node["messages"][-1]
 
 
+def _options(raw):
+    require(isinstance(raw, dict), "学习设置格式错误")
+    _fields(raw, "model", "effort", "skills")
+    model = _text(raw["model"], 160, empty=True)
+    effort = _text(raw["effort"], 32, empty=True)
+    require(model.isprintable() and effort.isprintable(), "模型和强度不允许换行")
+    require(isinstance(raw["skills"], list) and len(raw["skills"]) <= 4, "每次最多选择四个技能")
+    skills = {}
+    for item in raw["skills"]:
+        require(isinstance(item, dict), "技能格式错误")
+        _fields(item, "id", "name")
+        key = _text(item["id"], 64)
+        require(re.fullmatch("[0-9a-f]{64}", key) and key not in skills, "技能无效或重复")
+        # Names are for local display. Only opaque IDs go to the transport, which
+        # resolves names and paths from the active Codex catalog before each turn.
+        skills[key] = dict(id=key, name=_text(item["name"], 256))
+    return dict(model=model, effort=effort, skills=list(skills.values()))
+
+
 class Learning:
-    def __init__(self, base, catalog, answer=None):
+    def __init__(self, base, catalog, answer=None, skills=None):
         self.books = Notebooks(base)
         self.catalog = catalog
         self.answer = answer or answer_question
+        self.skills = skills or transport.list_skills
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="learning")
         self.lock = Lock()
         self.closed = False
@@ -75,7 +98,32 @@ class Learning:
                     msg.update(status="error", error="上次学习任务已中断，未自动重发。可手动重试。")
                     Path(lease.name).unlink(missing_ok=True)
 
+    def _workdir(self, sid):
+        cwd = self.books.folder / "workdir" / sid
+        cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return cwd
+
+    def _skills(self, req):
+        if "space" in req:
+            _fields(req, "space")
+            book = self.books.read(req["space"])
+            selection, sid = book["project"], book["id"]
+        else:
+            _fields(req, "project")
+            selection, sid = req["project"], "new"
+            if selection is not None:
+                require(isinstance(selection, dict), "关联项目格式错误")
+                _fields(selection, "id", "root")
+        project = self._project(selection)
+        cwd = project["root"] if project else str(self._workdir(sid))
+        return dict(skills=self.skills(cwd))
+
     def handle(self, op, req):
+        if op == "learningSkills":
+            return self._skills(req)
+        options = None
+        if op in ("learningNew", "learningAsk", "learningFork", "learningSummary") and "options" in req:
+            options = _options(req.pop("options"))
         if op == "learningList":
             _fields(req)
             return dict(spaces=self.books.list())
@@ -102,7 +150,7 @@ class Learning:
                 _fields(selection, "id", "root")
             project = self._project(selection)
             question = _text(req["question"], 12000, empty=True)
-            return self._submit(None, op, {"question": question}, create=lambda: new_space(name, project))
+            return self._submit(None, op, {"question": question}, options, create=lambda: new_space(name, project))
 
         require("space" in req, "请选择学习空间")
         sid = _text(req.pop("space"))
@@ -129,9 +177,9 @@ class Learning:
                     book["name"] = _text(req["name"])
                 book["updated"] = timestamp()
             return {}
-        return self._submit(sid, op, req)
+        return self._submit(sid, op, req, options)
 
-    def _submit(self, sid, op, req, create=None):
+    def _submit(self, sid, op, req, options, create=None):
         fields = {"learningNew": ("question",), "learningAsk": ("node", "question"),
                   "learningFork": ("node", "anchor", "quote", "question"),
                   "learningRetry": ("node", "message"), "learningSummary": ("node",)}
@@ -147,6 +195,9 @@ class Learning:
                 with self.books.edit(sid, create=create) as book:
                     self._recover(book)
                     require(not book["archived"], "请先恢复已归档的学习空间")
+                    if options is not None:
+                        # Remember the model within a notebook. Skills apply to one turn only.
+                        book["preferences"] = {k: options[k] for k in ("model", "effort")}
                     if create and not req["question"]:
                         return book
                     current = _node(book, req.get("node", book["root"]))
@@ -157,6 +208,7 @@ class Learning:
                         require(old and old["status"] == "error", "只能重试未完成的问题")
                         # Retry at the end so an earlier fork cannot inherit a later answer.
                         messages.remove(old)
+                        options = old.get("options")
                         summary = old["kind"] == "summary"
                         question = old["question"]
                     elif summary:
@@ -173,6 +225,8 @@ class Learning:
                     require(not summary or records, "当前分支还没有可总结的已完成问答")
                     scope = len({row["node"] for row in records if row["relation"] == "descendant"})
                     msg = turn(question, summary=summary, scope=scope)
+                    if options is not None:
+                        msg["options"] = options
                     current["messages"].append(msg)
                     book["updated"] = msg["created"]
                     lease = self._lease(msg["id"])
@@ -180,21 +234,20 @@ class Learning:
                 # Only schedule after the snapshot has been published. Worker re-reads
                 # for completion, preserving navigation and concurrent sibling turns.
                 self.pool.submit(self._run, book["id"], nid, msg["id"], lease, book["project"],
-                                 records, question, summary)
+                                 records, question, summary, options)
             except BaseException:
                 if lease:
                     lease.close()
                 raise
         return book
 
-    def _run(self, sid, nid, mid, lease, project, records, question, summary):
+    def _run(self, sid, nid, mid, lease, project, records, question, summary, options):
         with lease:
             try:
                 resolve = None if summary or not project else lambda: self._project(project)["root"]
-                cwd = self.books.folder / "workdir" / sid
-                cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                cwd = self._workdir(sid)
                 text, model = self.answer(cwd=cwd, resolve_project=resolve, records=records,
-                                          question=question, summary=summary)
+                                          question=question, summary=summary, options=options)
                 result = dict(status="done", answer=_text(text, 120000), model=model)
             except (OSError, RuntimeError, ValueError) as exc:
                 result = dict(status="error", error=str(exc)[:500] or "回答失败，请重试")

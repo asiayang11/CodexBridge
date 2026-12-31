@@ -265,7 +265,7 @@ def _draft(req, route):
 
 class Dashboard:
     def __init__(self, base=SPACE_HOME, executor=transport.execute, catalog=lambda: (), converse=None,
-                 models=transport.list_models, planner=None, learner=None):
+                 models=transport.list_models, planner=None, learner=None, skills=None):
         self.base = Path(base)
         self._executor = executor
         self._catalog = catalog
@@ -278,7 +278,7 @@ class Dashboard:
         from planning import Planner
         self.planner = Planner(self, planner)
         from learning import Learning
-        self.learning = Learning(self.base, lambda: _catalog(self._catalog), learner)
+        self.learning = Learning(self.base, lambda: _catalog(self._catalog), learner, skills)
 
     def launch(self, args, jobs, batch=None):
         futures = [self._pool.submit(bridge.run_one, self.base, args, job, self._executor) for job in jobs]

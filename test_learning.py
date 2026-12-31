@@ -160,6 +160,47 @@ class LearningAPI(unittest.TestCase):
         self.assertIsNone(self.calls[-1]["project"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_skills_use_only_notebook_or_registered_project_directory(self):
+        seen = []
+        self.api.learning.skills = lambda path: seen.append(path) or []
+        self.call("Skills", project=None)
+        self.assertNotEqual(Path(seen[0]), self.root)
+        selection = dict(id="empty", root=str(self.root))
+        self.call("Skills", project=selection)
+        self.new(project=selection)
+        self.call("Skills", space=self.sid)
+        self.assertEqual(seen[1:], [str(self.root)] * 2)
+        self.projects.clear()
+        with self.assertRaises(ValueError):
+            self.call("Skills", space=self.sid)
+        with self.assertRaises(ValueError):
+            self.call("Skills", project=None, cwd="/")
+        self.assertEqual(len(seen), 3)
+
+    def test_options_apply_to_selected_turn_and_survive_retry(self):
+        skill = dict(id="a" * 64, name="examples")
+        options = dict(model="first", effort="high", skills=[skill])
+        root = self.new(question="失败", options=options)
+        failed = self.wait(root, "error")
+        self.call("Retry", space=self.sid, node=root, message=failed)
+        anchor = self.wait(root)
+        self.assertEqual([c["options"] for c in self.calls], [options] * 2)
+        self.assertEqual(self.book["preferences"], dict(model="first", effort="high"))
+        second = dict(model="second", effort="low", skills=[])
+        child = self.call("Fork", space=self.sid, node=root, anchor=anchor, quote="",
+                          question="再问", options=second)["active"]
+        self.wait(child)
+        self.assertEqual(self.calls[-1]["options"], second)
+        self.assertNotIn("options", self.calls[-1]["records"][0])
+        self.assertEqual(self.book["nodes"][root]["messages"][0]["options"], options)
+        self.release.set()
+        self.call("Summary", space=self.sid, node=child, options=options)
+        self.wait(child)
+        self.assertEqual(self.calls[-1]["options"], options)
+        for bad in ([skill,skill], [dict(skill, path="/tmp/SKILL.md")], [dict(skill,id="local")]):
+            with self.assertRaises(ValueError):
+                self.call("Ask", space=self.sid, node=root, question="x", options=dict(options, skills=bad))
+
     def test_invalid_turns_are_atomic(self):
         root = self.new()
         for op, args in [("Summary", {}), ("Ask", dict(question=" ")), ("Ask", dict(question="x"*12001)),

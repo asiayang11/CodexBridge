@@ -597,7 +597,7 @@ def run():
         empty.mkdir()
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
 
-        def learner(*, cwd, resolve_project, records, question, summary):
+        def learner(*, cwd, resolve_project, records, question, summary, options):
             project = resolve_project() if resolve_project else None
             if project:
                 assert Path(project) == empty and not list(empty.iterdir())
