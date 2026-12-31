@@ -48,3 +48,15 @@ assert.equal(html.match(/aria-current="true"/g).length,1);
 assert(!html.includes('<iframe')&&!html.includes('" onfocus="'));
 assert(html.includes('回答失败')&&html.includes('回答中'));
 console.log('PASS · node geometry / 15,000 levels / active path / controls / escaping');
+for(const current of Object.keys(space.nodes)){
+  const box=map.byId.get(current);
+  for(const [width,height] of [[230,180],[500,580],[690,620],[1240,800]]){
+    const {scale,x,y}=graph.learningGraphCamera(map,current,width,height,'auto');
+    assert(scale>=.84&&scale<=1);
+    assert(x+box.x*scale>=0&&x+(box.x+map.width+12)*scale<=width);
+    assert(y+box.y*scale>=0&&y+(box.y+map.height)*scale<=height);
+    const fit=graph.learningGraphCamera(map,current,width,height,'fit');
+    assert(fit.x>=0&&fit.y>=0&&fit.scale*map.w+fit.x<=width&&fit.scale*map.h+fit.y<=height);
+  }
+}
+console.log('PASS · map fit and active node framing at four viewport sizes');

@@ -19,3 +19,16 @@
   min-height:0;padding:0;width:24px;height:24px;border-radius:50%;color:var(--muted);background:var(--bg);
   border:1px solid var(--hair);box-shadow:var(--shadow)}
 .lg-card :is([aria-current=true]+button,[data-learn=graph-fork]:hover){color:var(--bg);background:var(--accent);border-color:var(--accent)}
+
+#learn-graph{position:relative;isolation:isolate;min-height:0;overflow:clip;
+  background:radial-gradient(circle,color-mix(in srgb,var(--muted) 16%,transparent) .85px,transparent 1px) 0 0/18px 18px var(--sub)}
+.lg-canvas{position:absolute;inset:0 0 54px;touch-action:none;overscroll-behavior:contain;
+  overflow:clip;cursor:grab;outline-offset:-3px;user-select:none}
+.lg-stage{position:absolute;left:0;top:0;transform-origin:0 0}
+.lg-moving,.lg-moving button{cursor:grabbing}
+.lg-tools{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;
+  padding:3px;border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--hair);background:var(--bg)}
+.lg-tools span{height:16px;border-left:1px solid var(--hair);margin:0 3px}
+.lg-tools button{padding:0;width:30px;min-height:28px;border-radius:7px;color:var(--muted)}
+.lg-tools [data-graph=reset]{width:48px;color:var(--ink);font-variant-numeric:tabular-nums;font-size:12px}
+.lg-tools button:hover:not(:disabled){color:var(--ink)}
