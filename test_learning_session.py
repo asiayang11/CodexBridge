@@ -5,9 +5,36 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import learning_session
+import transport
 
 
 class StandardSession(TestCase):
+    def test_shared_skill_ids_but_distinct_policies_and_revalidation(self):
+        with TemporaryDirectory() as tmp, patch("transport._connect") as connect:
+            cwd = str(Path(tmp).resolve())
+            client = Mock()
+            connect.return_value.__enter__.return_value = (client, {})
+            repo = dict(enabled=True, name="same", path="/repo/SKILL.md", scope="repo")
+            plugin = dict(repo, path="plugin:demo", pluginId="demo", dependencies={"tools": ["demo"]})
+            listing = dict(data=[dict(cwd=cwd, skills=[repo, plugin])])
+            client.call.return_value = listing
+            project, = transport.list_skills(cwd)
+            shared, extra = learning_session.list_skills(cwd)
+            self.assertEqual(project, shared)
+            self.assertEqual(extra["scope"], "plugin")
+            self.assertNotIn("path", extra)
+            self.assertNotEqual(extra["id"], shared["id"])
+
+            plugin["enabled"] = False
+            client.call.side_effect = [
+                dict(cwd=cwd, thread=dict(id="new", cwd=cwd, status={"type":"idle"}, ephemeral=True)),
+                listing,
+            ]
+            with self.assertRaisesRegex(RuntimeError, "技能已停用"):
+                learning_session.ask(cwd=cwd, prompt="Q", schema={}, model=None, effort="",
+                                     on_model=Mock(), interactive=Mock(), skills=[extra["id"]])
+            self.assertEqual(client.call.call_args.args[0], "skills/list")
+
     def test_policy_is_inherited_and_plugin_is_passed_by_catalog_id(self):
         with TemporaryDirectory() as tmp:
             cwd = str(Path(tmp).resolve())

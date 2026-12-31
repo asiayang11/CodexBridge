@@ -222,34 +222,53 @@ def list_models():
         return _catalog(client)
 
 
+class SkillCatalog:
+    """One server snapshot. Only choices cross the UI boundary, never skill paths."""
+
+    def __init__(self, client, cwd, *, mismatch, allow=None):
+        response = client.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
+        entries = response.get("data")
+        if (not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict)
+                or not isinstance(entries[0].get("cwd"), str)
+                or os.path.realpath(entries[0]["cwd"]) != os.path.realpath(cwd)
+                or not isinstance(entries[0].get("skills"), list)):
+            raise RuntimeError(mismatch)
+        self._rows = {}
+        for skill in entries[0]["skills"]:
+            name, path = skill.get("name"), skill.get("path")
+            if (skill.get("enabled") is not True or not isinstance(name, str) or not name.strip()
+                    or not isinstance(path, str) or not path or "\0" in path
+                    or (allow is not None and not allow(skill))):
+                continue
+            key = sha256((name + "\0" + path).encode()).hexdigest()
+            label = ((skill.get("interface") or {}).get("shortDescription")
+                     or skill.get("shortDescription") or skill.get("description") or "")
+            scope = "plugin" if skill.get("pluginId") else skill.get("scope")
+            item = dict(id=key, name=name, description=" ".join(label.split())[:500], scope=scope)
+            self._rows[key] = (item, dict(type="skill", name=name, path=path))
+
+    @property
+    def choices(self):
+        return [item for item, _ in self._rows.values()]
+
+    def inputs(self, keys, *, stale):
+        try:
+            return [self._rows[key][1] for key in keys]
+        except KeyError:
+            raise RuntimeError(stale) from None
+
+
 def _skills(client, cwd, text_only):
-    """Match the active read-only capabilities. Never resolve a path supplied by the UI."""
-    response = client.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
-    entries = response.get("data")
-    if (not isinstance(entries, list) or len(entries) != 1
-            or os.path.realpath(entries[0]["cwd"]) != os.path.realpath(cwd)
-            or not isinstance(entries[0].get("skills"), list)):
-        raise RuntimeError("Codex 技能列表与当前目录不匹配，请刷新")
-    rows = {}
-    for skill in entries[0]["skills"]:
-        # Plugins, external connectors and automatic dependency installation are off
-        # for this client. Only native, enabled skills can be attached to the turn.
-        # With runtimeWorkspaceRoots=[], Codex does not inject repo-scoped skills.
-        if (skill.get("enabled") is not True or skill.get("pluginId")
-                or (text_only and skill.get("scope") == "repo")
-                or (skill.get("dependencies") or {}).get("tools")):
-            continue
-        name, path, scope = skill.get("name"), skill.get("path"), skill.get("scope")
-        if (not isinstance(name, str) or not name.strip() or not name.isprintable()
-                or not isinstance(path, str) or not os.path.isabs(path) or "\x00" in path
-                or scope not in ("user", "system", "repo", "admin")):
-            continue
-        key = sha256((name + "\0" + path).encode()).hexdigest()
-        label = ((skill.get("interface") or {}).get("shortDescription")
-                 or skill.get("shortDescription") or skill.get("description") or "")
-        item = dict(id=key, name=name, description=" ".join(label.split())[:500], scope=scope)
-        rows[key] = (item, dict(type="skill", name=name, path=path))
-    return rows
+    # Collaboration disables plugin and tool dependencies. Text-only turns also
+    # have no workspace roots, so they cannot use repo-scoped skills.
+    def allowed(skill):
+        scope = skill.get("scope")
+        return (not skill.get("pluginId") and not (skill.get("dependencies") or {}).get("tools")
+                and skill["name"].isprintable() and os.path.isabs(skill["path"])
+                and scope in ("user", "system", "repo", "admin")
+                and not (text_only and scope == "repo"))
+
+    return SkillCatalog(client, cwd, allow=allowed, mismatch="Codex 技能列表与当前目录不匹配，请刷新")
 
 
 def list_skills(cwd, *, text_only=False):
@@ -257,7 +276,7 @@ def list_skills(cwd, *, text_only=False):
     if not os.path.isabs(cwd):
         raise RuntimeError("查询技能需要绝对目录")
     with _connect(20, cwd, experimental=True) as (client, _):
-        return [row for row, _ in _skills(client, cwd, text_only).values()]
+        return _skills(client, cwd, text_only).choices
 
 
 def _selection(client, model, effort, resuming):
@@ -393,9 +412,7 @@ def _turn(cwd, roots, prompt, thread_id, write, on_bound, timeout, schema, *,
             _check_readonly_thread(client, thread["id"], result, text_only)
         if skills:
             available = _skills(client, cwd, text_only)
-            if not all(key in available for key in skills):
-                raise RuntimeError("所选技能已禁用或不适用于当前目录，请重新选择")
-            request["input"].extend(available[key][1] for key in skills)
+            request["input"].extend(available.inputs(skills, stale="所选技能已禁用或不适用于当前目录，请重新选择"))
         if text_only:
             request.update(environments=[], runtimeWorkspaceRoots=[])
         selected = result.get("model")
