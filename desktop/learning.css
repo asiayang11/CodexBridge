@@ -171,3 +171,9 @@
   .learn-input-actions{gap:3px}
   .learn-input-actions #learn-mode{font-size:11px}
 }
+#learn-approvals{flex:none;max-height:42%;overflow:auto;overscroll-behavior:contain;padding-inline:16px}
+.learn-request{border:1px solid var(--hair);border-radius:14px;padding:12px;overflow-wrap:anywhere}
+.learn-request pre{font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;user-select:text;unicode-bidi:plaintext;background:var(--sub);padding:8px;border-radius:8px}
+.learn-request .row{flex-wrap:wrap;gap:6px;margin-top:8px}
+.learn-request button{height:auto;white-space:normal;padding:7px 10px;text-align:left;overflow-wrap:anywhere}
+.learn-request input,.learn-request textarea{display:block;width:100%;margin-block:6px}
