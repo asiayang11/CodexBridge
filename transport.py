@@ -8,6 +8,7 @@ import subprocess
 import time
 from collections import deque
 from contextlib import contextmanager
+from hashlib import sha256
 
 _COMMAND = ("codex", "app-server", "--stdio")
 _TEXT_ITEMS = {"userMessage", "hookPrompt", "agentMessage", "reasoning", "plan", "contextCompaction"}
@@ -201,6 +202,42 @@ def _catalog(client):
 def list_models():
     with _connect(20, experimental=True) as (client, _):
         return _catalog(client)
+
+
+def _skills(client, cwd):
+    """Match the active read-only capabilities. Never resolve a path supplied by the UI."""
+    response = client.call("skills/list", {"cwds": [str(cwd)], "forceReload": True})
+    entries = response.get("data")
+    if (not isinstance(entries, list) or len(entries) != 1
+            or os.path.realpath(entries[0]["cwd"]) != os.path.realpath(cwd)
+            or not isinstance(entries[0].get("skills"), list)):
+        raise RuntimeError("Codex 技能列表与当前目录不匹配，请刷新")
+    rows = {}
+    for skill in entries[0]["skills"]:
+        # Plugins, external connectors and automatic dependency installation are off
+        # for this client. Only native, enabled skills can be attached to the turn.
+        if (skill.get("enabled") is not True or skill.get("pluginId")
+                or (skill.get("dependencies") or {}).get("tools")):
+            continue
+        name, path, scope = skill.get("name"), skill.get("path"), skill.get("scope")
+        if (not isinstance(name, str) or not name.strip() or not name.isprintable()
+                or not isinstance(path, str) or not os.path.isabs(path) or "\x00" in path
+                or scope not in ("user", "system", "repo", "admin")):
+            continue
+        key = sha256((name + "\0" + path).encode()).hexdigest()
+        label = ((skill.get("interface") or {}).get("shortDescription")
+                 or skill.get("shortDescription") or skill.get("description") or "")
+        item = dict(id=key, name=name, description=" ".join(label.split())[:500], scope=scope)
+        rows[key] = (item, dict(type="skill", name=name, path=path))
+    return rows
+
+
+def list_skills(cwd):
+    """List enabled non-plugin skills for the chosen Codex working directory."""
+    if not os.path.isabs(cwd):
+        raise RuntimeError("查询技能需要绝对目录")
+    with _connect(20, cwd, experimental=True) as (client, _):
+        return [row for row, _ in _skills(client, cwd).values()]
 
 
 def _selection(client, model, effort, resuming):
