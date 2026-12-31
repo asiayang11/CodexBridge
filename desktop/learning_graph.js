@@ -21,6 +21,7 @@ function learningGraphLayout(tree){
 function learningGraphMarkup(layout,space,current){
   const {width,height,byId,boxes,w,h}=layout;
   const selected=new Set(), edges=[], cards=[];
+  const waiting=new Set((space.approvals||[]).map(r=>r.node));
   for(let id=current;id;id=space.nodes[id].parent)selected.add(id);
   for(const {node,x,y,children} of boxes){
     const {id,parent,messages}=node;
@@ -34,7 +35,7 @@ function learningGraphMarkup(layout,space,current){
     const done=messages.some(m=>m.status==='done');
     const count=messages.filter(m=>m.kind==='ask').length;
     const state=messages.at(-1)?.status;
-    const status=state==='pending'?'回答中':state==='error'?'回答失败':count?count+' 个问题':'待提问';
+    const status=waiting.has(id)?'等待确认':state==='pending'?'回答中':state==='error'?'回答失败':count?count+' 个问题':'待提问';
     const info=(parent?'':'主线 · ')+status;
     cards.push(`<div class="lg-card" style="left:${x}px;top:${y}px">
       <button type="button" data-learn="node" data-id="${esc(id)}" aria-current="${id===current}"

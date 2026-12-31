@@ -55,7 +55,8 @@ function learningIndex(space){
     const ready=node.messages.some(m=>m.kind==='ask'&&m.status==='done');
     counts.set(node.parent,(counts.get(node.parent)||0)+(counts.get(node.id)||0)+Number(ready));
   }
-  return {tree,counts,pending,anchors};
+  const waiting=new Set((space.approvals||[]).map(r=>r.node));
+  return {tree,counts,pending,anchors,waiting};
 }
 
 function learningOutline(index,current){
@@ -66,7 +67,7 @@ function learningOutline(index,current){
       title="${esc(label)}" style="--level:${Math.min(depth,9)}">
       ${depth?'<span class="learn-elbow"></span>':icon('layers',15)}
       ${depth>9?`<small>${depth} 层</small>`:''}<span class="learn-node-title">${esc(label)}</span>
-      ${pending?'<u class="running" aria-label="回答中"></u>':error?'<u class="blocked" aria-label="回答失败"></u>':''}
+      ${index.waiting.has(n.id)?'<small>等待确认</small>':pending?'<u class="running" aria-label="回答中"></u>':error?'<u class="blocked" aria-label="回答失败"></u>':''}
     </button>`;
   }).join('');
 }
@@ -85,11 +86,12 @@ function learningChild(n,expanded){
   </div>`;
 }
 
-function learningEntry(m,index,expanded){
+function learningEntry(m,index,expanded,waiting){
   const summary=m.kind==='summary', children=index.anchors.get(m.id)||[];
   let content;
   if(m.status==='pending'){
-    content=`<p class="thinking learn-pending" role="status">${summary?'正在整理总结':'正在回答'}，可以先读其他分支。</p>`;
+    const status=waiting?'等待确认，请查看输入框上方的请求。':(summary?'正在整理总结':'正在回答')+'，可以先读其他分支。';
+    content=`<p class="thinking learn-pending" role="status">${status}</p>`;
   }else if(m.status==='error'){
     content=`<div class="learn-error" role="alert"><p class="red">${esc(m.error)||'暂时无法回答'}</p>
       ${learnButton('retry','重试','refresh','light',m.id)}</div>`;
@@ -337,8 +339,9 @@ function learningReader({main,get,rpc,notify,tools}){
         space.approvals=next.approvals;
         learningApprovals(get('#learn-approvals'),space,node,rpc,notify);
         const latest=learningIndex(next);
-        if([...index.pending].some(id=>!latest.pending.has(id))){
-          const changed=index.pending.has(node.id)&&!latest.pending.has(node.id);
+        const changedStatus=id=>!latest.pending.has(id)||index.waiting.has(id)!==latest.waiting.has(id);
+        if([...index.pending].some(changedStatus)){
+          const changed=index.pending.has(node.id)&&changedStatus(node.id);
           // Keep the current local cursor. Reading progress may still be queued for saving.
           for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
           space=next;index=latest;node=space.nodes[node.id];
@@ -361,7 +364,7 @@ function learningReader({main,get,rpc,notify,tools}){
   function transcript(){
     if(!node.messages.length)return `<div class="learn-start"><h2>${esc(space.name)}</h2>
       <p>在下方写下第一个问题。收到回答后，点「分支追问」就能另开会话，保留这里的阅读位置。</p></div>`;
-    return node.messages.map(m=>learningEntry(m,index,expanded)).join('');
+    return node.messages.map(m=>learningEntry(m,index,expanded,index.waiting.has(node.id))).join('');
   }
   function destination(){
     const {fork,continueHere}=draft();
@@ -385,7 +388,7 @@ function learningReader({main,get,rpc,notify,tools}){
     input.placeholder=fork?'从引用的回答继续追问…':mode==='branch'?'提问将在右侧新建分支，输入 $ 选择技能…':
       !node.messages.length?'提问，输入 $ 选择技能…':'继续当前会话…';
     const hint=get('#learn-mode');
-    hint.textContent=fork?'新建分支':pending?'回答中…':mode==='summary'?'总结当前会话和已完成的子分支':'';
+    hint.textContent=fork?'新建分支':index.waiting.has(node.id)?'等待确认':pending?'回答中…':mode==='summary'?'总结当前会话和已完成的子分支':'';
     hint.hidden=!hint.textContent;
   }
   function composer(){
@@ -640,17 +643,22 @@ function learningReader({main,get,rpc,notify,tools}){
 // Render requests outside the transcript. Never replace an active response on an unchanged poll.
 function learningApprovals(host,space,node,rpc,notify){
   const pending=space.approvals||[];
-  const key=JSON.stringify(pending.map(r=>r.id));
-  if(host.dataset.key===key)return;
-  host.dataset.key=key;
-  host.replaceChildren();
+  // Preserve input and focus on this branch when a sibling starts or finishes a request.
+  const active=new Set(pending.map(r=>r.id));
+  const existing=new Set();
+  for(const card of [...host.children]){
+    if(active.has(card.dataset.request))existing.add(card.dataset.request);
+    else card.remove();
+  }
   const labels={accept:'允许一次',acceptForSession:'本次会话允许',decline:'拒绝',cancel:'取消',
     turn:'本轮允许',session:'本次会话允许',submit:'提交回答'};
   for(const request of pending){
+    if(existing.has(request.id))continue;
     const {method,params:p,choices}=request;
     const card=host.ownerDocument.createElement('section');
     card.className='learn-column learn-request';
-    host.append(card);
+    card.dataset.request=request.id;
+    if(request.node===node.id)host.prepend(card);else host.append(card);
     if(request.node!==node.id){
       const name=space.nodes[request.node]?.title||'主线';
       card.innerHTML=learnButton('node','等待确认 · '+name,'branch','link',request.node);
@@ -659,8 +667,10 @@ function learningApprovals(host,space,node,rpc,notify){
     const input=method==='item/tool/requestUserInput', mcp=method==='mcpServer/elicitation/request';
     const title=input?'请补充信息':mcp?'来自 '+p.serverName+' 的请求':
       method.includes('fileChange')?'允许修改文件？':method.includes('permissions')?'授予额外权限？':'允许执行操作？';
-    const detail=['kind','command','cwd','grantRoot','networkApprovalContext','additionalPermissions','permissions','url','requestedSchema']
-      .filter(k=>p[k]!=null).map(k=>k+' · '+(typeof p[k]==='string'?p[k]:JSON.stringify(p[k],null,2))).join('\n');
+    const fields={kind:'操作类型',command:'命令',cwd:'工作目录',grantRoot:'授权目录',networkApprovalContext:'网络访问',
+      additionalPermissions:'额外权限',permissions:'权限',url:'地址',requestedSchema:'表单格式'};
+    const detail=Object.keys(fields).filter(k=>p[k]!=null)
+      .map(k=>fields[k]+' · '+(typeof p[k]==='string'?p[k]:JSON.stringify(p[k],null,2))).join('\n');
     card.innerHTML='<strong>'+esc(title)+'</strong><p>'+esc(p.reason||p.message||p.description||'')+'</p>'+
       (detail?'<pre dir="ltr">'+esc(detail)+'</pre>':'')+
       (input?p.questions.map((q,i)=>'<label>'+esc(q.question)+

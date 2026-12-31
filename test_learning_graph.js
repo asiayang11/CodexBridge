@@ -47,6 +47,12 @@ assert.equal(html.match(/lg-path/g).length,3);
 assert.equal(html.match(/aria-current="true"/g).length,1);
 assert(!html.includes('<iframe')&&!html.includes('" onfocus="'));
 assert(html.includes('回答失败')&&html.includes('回答中'));
+space.approvals=[{id:'a',node:'5'}];
+assert.match(graph.learningGraphMarkup(map,space,'8'),/等待确认/);
+assert.match(graph.learningOutline(graph.learningIndex(space),'8'),/等待确认/);
+assert.doesNotMatch(graph.learningGraphMarkup(map,space,'8'),/回答中/);
+delete space.approvals;
+assert.doesNotMatch(graph.learningGraphMarkup(map,space,'8'),/等待确认/);
 console.log('PASS · node geometry / 15,000 levels / active path / controls / escaping');
 for(const current of Object.keys(space.nodes)){
   const box=map.byId.get(current);

@@ -331,6 +331,8 @@ def exercise(app):
         accept = '#learn-approvals [data-response="1"]'
         present(accept)
         assert js(locate(accept) + '.textContent') == '允许一次'
+        for selector in ('#learn-graph', '#learn-mode', '.learn-pending'):
+            assert '等待确认' in js(locate(selector) + '.textContent')
         detail = js(locate('#learn-approvals') + '.textContent')
         assert 'onlineps-empty' in detail and 'echo "<img src=x>"' in detail
         assert not js(locate('#learn-approvals img') + '!=null')
@@ -345,6 +347,7 @@ def exercise(app):
         present('.learn-answer')
         assert '已收到两次选择' in js(locate('.learn-answer') + '.textContent')
         assert not js(locate('.learn-request') + '!=null')
+        assert '等待确认' not in js(locate('#learn-graph') + '.textContent')
         assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
         assert not js(locate('[data-learn=send]') + '.disabled')
         print('PASS · simulated approvals / branch routing / allow once / deny network / retained draft',flush=True)
