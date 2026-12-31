@@ -247,6 +247,25 @@ def exercise(app):
                 key("Enter","Enter",13)
             wait(lambda: js(locate('#learn-node-title') + '==null'))
 
+        def wheel_over_answer(selector):
+            # Start each gesture over the nested scroller, away from either end of the answer.
+            target = locate(selector)
+            assert js(target+'.scrollWidth > '+target+'.clientWidth'), selector
+            for dx,dy in [(0,90),(0,-90),(90,0)]:
+                js(target+".scrollIntoView({block:'center',inline:'nearest'})")
+                time.sleep(.2)
+                x,y,top,left = js("""(()=>{
+                    const box="""+target+""", r=box.getBoundingClientRect();
+                    const frame=box.ownerDocument===document?{x:0,y:0}:document.getElementById('codexbridge-view').getBoundingClientRect();
+                    return [frame.x+r.x+r.width/2,frame.y+r.y+r.height/2,
+                            __test.querySelector('#learn-scroll').scrollTop,box.scrollLeft];
+                })()""")
+                pipe.call('Input.dispatchMouseEvent',dict(type='mouseWheel',x=x,y=y,deltaX=dx,deltaY=dy),sid)
+                if dy:
+                    wait(lambda: (js(locate('#learn-scroll')+'.scrollTop')-top)*dy > 0)
+                else:
+                    wait(lambda: js(target+'.scrollLeft') > left)
+
         assert js('document.getElementById("codexbridge-spaces").title') == '工作空间'
         click('learn')
         learn('example')
@@ -363,7 +382,7 @@ def exercise(app):
         click('home')
         learn('new')
         click('#learn-name','全新空项目测试')
-        click('#learn-first','项目里有什么？')
+        click('#learn-first','1. 项目里有什么？\n2. 怎么表示特征向量？\n3. 用表格举个例子。')
         click('#first-tools [data-tool=model]')
         click('[data-model="gpt-6-luna"]')
         learn('project')
@@ -374,6 +393,20 @@ def exercise(app):
         assert not js(locate('.learn-answer img') + '!=null')
         node_title('项目内容概览')
         assert js(locate('#learn-target')+'.value') == 'stay'
+        colors = js("""(()=>{
+            const user=__test.querySelector('.learn-user'), answer=__test.querySelector('.learn-answer');
+            const box=user.getBoundingClientRect(), entry=user.closest('.learn-entry').getBoundingClientRect();
+            const bg=e=>e.ownerDocument.defaultView.getComputedStyle(e).backgroundColor;
+            return [bg(user),bg(answer),entry.right-box.right,box.left-entry.left,
+                    Array.from(user.querySelectorAll('ol li'),li=>li.value)];
+        })()""")
+        assert colors[:2] == ['rgb(231, 243, 255)', 'rgba(0, 0, 0, 0)'], colors
+        assert abs(colors[2]) <= 2 and colors[3] > 10 and colors[4] == [1,2,3], colors
+        shot('learning-bubble')
+        for selector in ('.learn-answer pre', '.learn-table'):
+            wheel_over_answer(selector)
+        shot('learning-wide')
+        print('PASS · aligned question bubble / transparent answer / wheel up, down and sideways on code and table',flush=True)
         click('#learn-question','演示两次审批')
         rename_node('临时名称', cancel=True)
         node_title('项目内容概览')
@@ -766,7 +799,13 @@ def run():
                     assert permission == {'permissions': {}, 'scope': 'turn'}
                     assert not list(empty.iterdir())
                     return reply('已收到两次选择', '两次审批流程')
-                return reply("空项目 <img src=x>", '项目内容概览')
+                # Both wide blocks need enough material above and below for bidirectional scroll.
+                rows = [f'- 示例 {i} 使用特征编号 {2000+i}，向量包含 24 个维度。' for i in range(1,31)]
+                values = [f'{i/100:.2f}' for i in range(1,25)]
+                wide = ['~~~python', 'embedding = ['+', '.join(values)+']', '~~~',
+                        '|'.join(f'维度 {i}' for i in range(1,25)), '|'.join(['---']*24), '|'.join(values)]
+                return reply('\n'.join(['这是一个空项目，以下数据仅用于举例。', '## 特征编号与向量',
+                                        *rows, *wide, '', *rows, '纯文本示例 <img src=x>']), '项目内容概览')
             if summary:
                 assert len(records) == 5 and all("serving" not in r["answer"] for r in records)
                 return "FID 标识特征，向量会随训练更新。", "test"
