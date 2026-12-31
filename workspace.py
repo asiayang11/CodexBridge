@@ -19,3 +19,10 @@ def atomic(path, body):
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, path)
+
+
+def text_field(obj, key, *, optional=False):
+    value = obj.get(key, "")
+    require(isinstance(value, str) and "\x00" not in value and (optional or value.strip()),
+            f"请检查 {key} 内容")
+    return value.strip()

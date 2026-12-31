@@ -139,15 +139,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.call("list")["models"], settings)
 
     def test_legacy_settings_and_inheritance(self):
-        from desktop_api import _settings, _selection
-        saved = _settings({"models": dict(plan="reader", run="worker")})
-        self.assertEqual(_selection(saved,"plan"), ("reader",""))
-        self.assertEqual(_selection(saved,"run"), ("worker",""))
-        self.assertEqual(_selection(saved,"chat"), ("",""))
+        from collaboration.spaces import model_settings, select_model
+        saved = model_settings({"models": dict(plan="reader", run="worker")})
+        self.assertEqual(select_model(saved,"plan"), ("reader",""))
+        self.assertEqual(select_model(saved,"run"), ("worker",""))
+        self.assertEqual(select_model(saved,"chat"), ("",""))
         saved.update(default="smart")
         saved["efforts"]["default"] = "high"
-        self.assertEqual(_selection(saved,"chat"), ("smart","high"))
-        self.assertEqual(_selection(saved,"run"), ("worker",""))
+        self.assertEqual(select_model(saved,"chat"), ("smart","high"))
+        self.assertEqual(select_model(saved,"run"), ("worker",""))
 
     def test_draft_is_atomic_editable_and_versioned(self):
         info = self.call("list")

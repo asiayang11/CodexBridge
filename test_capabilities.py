@@ -181,10 +181,10 @@ class CapabilityTests(unittest.TestCase):
 
     def test_recovery_after_interruption_preserves_last_result_and_note(self):
         from unittest.mock import patch
-        from planning import _recover_interrupted
+        from collaboration.planning import _recover_interrupted
         entry = dict(note="业务背景", job=dict(pid=1234567, roots=["/repo"], token="old", status="running"))
         space = dict(features={}, capabilityInfo={API: entry}, capabilities=[dict(target=API, role="搜索")])
-        with patch("planning.os.kill", side_effect=ProcessLookupError):
+        with patch("collaboration.planning.os.kill", side_effect=ProcessLookupError):
             _recover_interrupted({"only": space})
         self.assertNotIn("job", entry)
         self.assertIn("中断", entry["error"])

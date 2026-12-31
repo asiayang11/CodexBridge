@@ -8,9 +8,9 @@ import tempfile
 import uuid
 
 import bridge
-from bridge import require
-import desktop_api as api
-import planning_models
+from workspace import require, text_field
+from . import spaces
+from . import planning_models
 import projects
 
 
@@ -48,27 +48,27 @@ def _card(req, sid, space):
     if "fid" not in req:
         require(req.keys() <= {"title", "description", "criteria", "refiner", "original"},
                 "自主规划仅根据需求选择项目，请先移除手动分工")
-        desc = api._text(req, "description")
-        title = api._text(req, "title", optional=True) or desc.splitlines()[0][:48]
-        criteria = api._text(req, "criteria", optional=True) or "按需求描述逐项验证，并核对本轮方案中的验收场景。"
+        desc = text_field(req, "description")
+        title = text_field(req, "title", optional=True) or desc.splitlines()[0][:48]
+        criteria = text_field(req, "criteria", optional=True) or "按需求描述逐项验证，并核对本轮方案中的验收场景。"
         require(not any(not f.get("closed") and f["title"] == title and f.get("description") == desc
                         for f in features.values()), "相同需求已存在，请打开原需求继续规划")
         fid = "F" + str(len(features) + 1)
-        api._check_refiner(space, fid, req)
-        features[fid] = api._draft(dict(req, title=title, criteria=criteria), None)
+        spaces.check_refiner(space, fid, req)
+        features[fid] = spaces.build_draft(dict(req, title=title, criteria=criteria), None)
         return fid, features[fid], ""
 
     require(req.keys() <= {"fid", "rev", "note", "reset"}, "重新规划只接受当前需求及补充说明")
-    fid = api._text(req, "fid")
+    fid = text_field(req, "fid")
     f = bridge.feature(features, fid)
-    require(req.get("rev") == api._revision(sid, fid, f), "需求已更新，请刷新后再操作")
+    require(req.get("rev") == spaces.revision(sid, fid, f), "需求已更新，请刷新后再操作")
     require(not f.get("closed") and not f["accepted"], "需求已关闭或已验收")
     require(not bridge.researching(f) and not any(t.get("job") or t["state"] in bridge.BUSY
             for t in f["tasks"].values()) and "token" not in (f["verification"] or {}), "请等待本轮任务结束")
     require(not f["tasks"] or "planning" in f, "已有手动分工，不能覆盖原任务")
     if f.get("planning", {}).get("locked"):
         require(req.get("reset") is True, "请先确认归档已有执行记录")
-    note = api._text(req, "note", optional=True) if "note" in req else f.get("planning", {}).get("note", "")
+    note = text_field(req, "note", optional=True) if "note" in req else f.get("planning", {}).get("note", "")
     if "planning" in f:
         now = bridge.timestamp()
         old = {k: v for k, v in f.items() if k not in ("archives", "closed", "refiner")}
@@ -92,32 +92,32 @@ class Planner:
         if analyze:
             require(req.pop("confirm", None) is True, "请确认只读分析此仓库")
         require(req.keys() == {"space", "target", "rev", "note"}, "能力补充参数无效")
-        sid, key = api._text(req, "space"), api._text(req, "target")
-        note = api._text(req, "note", optional=True)
+        sid, key = text_field(req, "space"), text_field(req, "target")
+        note = text_field(req, "note", optional=True)
         require(len(note) <= 4000 and not re.search(r"[\ud800-\udfff]", note), "补充说明限 4000 字，请检查输入")
         board = self.board
-        catalog = api._catalog(board._catalog) if analyze else None
+        catalog = board.catalog() if analyze else None
         with board._writes:
             require(not board._closed, "看板已关闭")
             with bridge.transaction(board.base, spaces=True) as boards:
-                space = api._space(boards, sid)
+                space = spaces.get_space(boards, sid)
                 row = next((r for r in space["routes"] if r["target"] == key and len(r["roots"]) == 1), None)
                 require(row, "请选择本空间内的单个仓库")
                 old = next((c for c in space.get("capabilities", []) if c["target"] == key), None)
-                state = api._capability_state(sid, space, row, old)
+                state = spaces.capability_state(sid, space, row, old)
                 require(req["rev"] == state["rev"], "能力或补充说明已更新，请重新打开后核对")
                 require(state["status"] != "running", "该仓库正在分析，请稍后再操作")
                 info = space.setdefault("capabilityInfo", {}).setdefault(key, {})
                 if note != state["note"]:
                     info.update(note=note, noteUpdated=bridge.timestamp())
                 if analyze:
-                    _, roots = api._router(space, catalog)(key)
+                    _, roots = spaces.router(space, catalog)(key)
                     bridge.require_free(roots, bridge.all_features(board.base, boards, spaces=True))
-                    model, effort = api._selection(api._settings(space), "plan")
+                    model, effort = spaces.select_model(spaces.model_settings(space), "plan")
                     job = dict(status="running", token=uuid.uuid4().hex, roots=roots, pid=os.getpid(),
                                model=dict(requested=model, requestedEffort=effort, actual=""))
                     info.update(job=job, error="")
-                view = api._view(sid, space)
+                view = spaces.view(sid, space)
             if analyze:
                 board._pool.submit(self._regenerate, sid, row, old, note, job)
             return view
@@ -126,7 +126,7 @@ class Planner:
         key = row["target"]
         try:
             result = self.profile(row, old, note, [], job["model"])
-            current = api._catalog(self.board._catalog)
+            current = self.board.catalog()
             require(row["roots"][0] in current.get(row["id"], {}).get("roots", []), "Codex 项目目录已变化")
             error = ""
         except Exception as exc:
@@ -168,32 +168,32 @@ class Planner:
         require(before == projects.snapshot(roots, read_only=True), f"{key} 分析期间工作区变化，请重试")
         require(info["role"] and _evidence(roots[0], info["evidence"]), "缺少可核实的本仓职责或代码依据")
         return dict(info, target=key, roots=roots, id=row["id"], stamp=before[0], updated=bridge.timestamp(),
-                    model=receipt, noteRev=api._note_revision(note))
+                    model=receipt, noteRev=spaces.note_revision(note))
 
     def start(self, req):
-        sid = api._text(req, "space")
+        sid = text_field(req, "space")
         req.pop("space")
         require(req.pop("confirm", None) is True, "请确认对当前空间开展只读规划")
         board = self.board
-        catalog = api._catalog(board._catalog)
+        catalog = board.catalog()
         with board._writes:
             require(not board._closed, "看板已关闭")
             with bridge.transaction(board.base, spaces=True) as boards:
-                space = api._space(boards, sid)
+                space = spaces.get_space(boards, sid)
                 routes = {r["target"]: r for r in space["routes"] if len(r["roots"]) == 1}
                 require(routes, "请先关联项目")
-                route = api._router(space, catalog)
+                route = spaces.router(space, catalog)
                 roots = [route(k)[1][0] for k in routes]
                 bridge.require_free(roots, bridge.all_features(board.base, boards, spaces=True))
                 fid, card, note = _card(req, sid, space)
-                model, effort = api._selection(api._settings(space), "plan")
+                model, effort = spaces.select_model(spaces.model_settings(space), "plan")
                 p = dict(status="running", token=uuid.uuid4().hex, pid=os.getpid(), roots=roots,
                          step="核对项目能力与版本", started=bridge.timestamp(), note=note,
                          model=dict(requested=model, requestedEffort=effort, actual=""),
                          candidates=[], findings=[], contracts=[], checks=[], questions=[])
                 card["planning"] = p
                 run = _Run(self, sid, fid, card, routes, space)
-                view = dict(api._view(sid, space), fid=fid)
+                view = dict(spaces.view(sid, space), fid=fid)
             self.pool.submit(run.execute)
             return view
 
@@ -327,7 +327,7 @@ class _Run:
         # Keep prior successful records visible on failure, but never use stale ones as hints.
         current = {k for k, row in self.routes.items()
                    if _matches(self.cache.get(k), row, self.snapshots[k][0])
-                   and self.cache[k].get("noteRev", "") == api._note_revision(self.notes.get(k, ""))}
+                   and self.cache[k].get("noteRev", "") == spaces.note_revision(self.notes.get(k, ""))}
         missing = [k for k in self.routes if k not in current]
 
         def scan(key):
@@ -387,7 +387,7 @@ class _Run:
         if self.p["questions"]:
             return
         _validate_merge(merged, findings)
-        tasks = api._draft(dict(self.requirement, tasks=merged["tasks"]), self.resolve)["tasks"]
+        tasks = spaces.build_draft(dict(self.requirement, tasks=merged["tasks"]), self.resolve)["tasks"]
 
         def check_party(key):
             review = dict(findings=[f for f in findings if f["target"] == key],
@@ -406,7 +406,7 @@ class _Run:
         if self.p["questions"]:
             return
         self.publish("核对最终工作区和项目关联")
-        current = api._catalog(self.board._catalog)
+        current = self.board.catalog()
         for k, row in self.routes.items():
             require(row["roots"][0] in current.get(row["id"], {}).get("roots", []), f"{k} 项目关联已变化")
             require(self.snapshot(k) == self.snapshots[k], f"{k} 工作区变化，请重新规划")

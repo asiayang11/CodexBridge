@@ -1,7 +1,9 @@
 """Read local project identities and ordered roots only, never conversation data."""
 import os
+from pathlib import Path
 
 import transport
+from workspace import require, text_field
 
 
 def _valid(value):
@@ -51,3 +53,19 @@ def list_projects() -> list:
                 params = dict(params, cursor=cursor)
     except RuntimeError as exc:
         raise RuntimeError(f"读取本机 Codex 项目失败，需支持实验接口 project/list 的 CLI。{exc}") from exc
+
+
+def index_projects(provider):
+    result = {}
+    for project in provider():
+        key = text_field(project, "id")
+        require(key not in result, "Codex 项目 ID 重复，请刷新项目列表")
+        roots = []
+        for raw in project["roots"]:
+            if isinstance(raw, str) and Path(raw).is_absolute():
+                root = str(Path(raw).resolve())
+                if root != "/" and root not in roots:
+                    roots.append(root)
+        if roots:
+            result[key] = dict(id=key, name=text_field(project, "name"), roots=roots)
+    return result

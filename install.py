@@ -16,12 +16,14 @@ ROOT = Path(__file__).resolve().parent
 APP = Path.home() / "Applications/协作空间.app"
 BUNDLE = "local.codexbridge.collaboration"
 FILES = ("desktop.py", "desktop_api.py", "workspace.py", "cdp_pipe.py", "bridge.py", "projects.py", "panel.py",
-         "project_catalog.py", "transport.py", "space_cli.py", "coordinator.py", "coordination_prompts.py",
+         "project_catalog.py", "transport.py", "space_cli.py",
+         "collaboration/__init__.py", "collaboration/service.py", "collaboration/spaces.py",
+         "collaboration/coordinator.py", "collaboration/coordination_prompts.py",
          "prompts/coordinator.md", "prompts/refine.md",
          "learning/__init__.py", "learning/service.py", "learning/context.py", "learning/space.py",
          "learning/model.py", "learning/approvals.py", "learning/session.py", "learning/status.py",
          "examples/onlineps.json",
-         "planning.py", "planning_models.py",
+         "collaboration/planning.py", "collaboration/planning_models.py",
          *("desktop/" + name for name in (*STYLES, *SCRIPTS)))
 HOST = Path("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT")
 

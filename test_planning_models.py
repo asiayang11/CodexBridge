@@ -4,7 +4,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
-import planning_models as models
+from collaboration import planning_models as models
 import transport
 
 

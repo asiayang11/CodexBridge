@@ -201,7 +201,7 @@ class AutoPlanTests(unittest.TestCase):
                 scans.append(payload)
             return self.ask(stage, payload, **kwargs)
 
-        self.board.planner.ask = record
+        self.board.collaboration.planner.ask = record
         self.start()
         self.assertEqual(len(scans), 3)
         self.assertTrue(all(not p["background"] for p in scans))
@@ -243,7 +243,7 @@ class AutoPlanTests(unittest.TestCase):
                 return dict(candidates=[dict(target=choice[0], reason="查验接口")], questions=[])
             raise AssertionError("unexpected " + stage)
 
-        self.board.planner.ask = decide
+        self.board.collaboration.planner.ask = decide
         f = self.start("blocked")
         self.assertIn("@api/all", str(f["planning"]["questions"]))
         self.assertEqual(seen[0], {"@api/web", "@api/api", "@api/audit"})
@@ -262,7 +262,7 @@ class AutoPlanTests(unittest.TestCase):
                 return dict(role="展示", interfaces=[], evidence=["../api/search.txt:1"])
             return self.ask(stage, payload, **kw)
 
-        self.board.planner.ask = hold
+        self.board.collaboration.planner.ask = hold
         self.call("autoplan", description="核对兼容性", confirm=True)
         self.assertTrue(started.wait(10))
         with self.assertRaises(ValueError):
@@ -280,15 +280,15 @@ class AutoPlanTests(unittest.TestCase):
         self.assertEqual(f["planning"]["status"], "blocked")
         self.assertFalse(f["tasks"])
         self.assertEqual({p["target"] for p in self.call("list")["capabilities"]}, {"@api", "@audit"})
-        self.board.planner.ask = self.ask
+        self.board.collaboration.planner.ask = self.ask
         self.update("autoplan", confirm=True)
         self.assertEqual(self.idle()["planning"]["status"], "ready")
 
     def test_invalid_contract_scope_cycles_and_unsupported_fields_never_create_tasks(self):
         from copy import deepcopy
-        from planning import _validate_merge
-        from planning_models import validate
-        from desktop_api import _draft
+        from collaboration.planning import _validate_merge
+        from collaboration.planning_models import validate
+        from collaboration.spaces import build_draft
         findings = [dict(target=t, role="verify" if t == "@audit" else "modify") for t in self.roles]
         ok = self.ask("merge", {}, cwd="", model="deep", effort="high")
         _validate_merge(ok, findings)
@@ -306,7 +306,7 @@ class AutoPlanTests(unittest.TestCase):
             validate("merge", dict(ok, confirm=True))
         ok["tasks"][1]["after"] = ["@web"]
         with self.assertRaisesRegex(ValueError, "成环"):
-            _draft(dict(ok, title="循环", criteria="check"), None)
+            build_draft(dict(ok, title="循环", criteria="check"), None)
 
     def test_unknown_evidence_and_workspace_drift_stop_before_synthesis(self):
         changed = threading.Event()
@@ -322,7 +322,7 @@ class AutoPlanTests(unittest.TestCase):
                     output["role"] = "unknown"
             return output
 
-        self.board.planner.ask = drift
+        self.board.collaboration.planner.ask = drift
         f = self.start("blocked")
         self.assertIn("工作区变化", str(f["planning"]["questions"]))
         self.update("autoplan", confirm=True)
@@ -336,7 +336,7 @@ class AutoPlanTests(unittest.TestCase):
             self.assertFalse(params["write"])
             self.research.wait()
             return json.dumps(dict(status="planned", summary="checked", tests="planned", risk=""))
-        self.board._executor = manual
+        self.board.collaboration._executor = manual
         self.call("new", title="接口联动", criteria="验证", tasks=[
             dict(target="@api", scope="接口"), dict(target="@web", scope="展示", after=["@api"])])
         self.update("plan", targets=["@web", "@api"], confirm=True)
@@ -349,10 +349,10 @@ class AutoPlanTests(unittest.TestCase):
 
     def test_interrupted_plan_releases_reservations_without_replay(self):
         from unittest.mock import patch
-        from planning import _recover_interrupted
+        from collaboration.planning import _recover_interrupted
         p = dict(status="running", pid=12345, token="pending", roots=["/work"])
         boards = {"space": dict(features={"F1": dict(planning=p, tasks={})})}
-        with patch("planning.os.kill", side_effect=ProcessLookupError):
+        with patch("collaboration.planning.os.kill", side_effect=ProcessLookupError):
             _recover_interrupted(boards)
         self.assertEqual(p["status"], "blocked")
         self.assertNotIn("roots", p)
@@ -373,7 +373,7 @@ class AutoPlanTests(unittest.TestCase):
             self.assertEqual(stage, "check")
             return dict(agreed=True, reason="无接口依赖", questions=[], evidence=["search.txt:1"])
 
-        self.board.planner.ask = single
+        self.board.collaboration.planner.ask = single
         with self.assertRaises(ValueError):
             self.call("autoplan", description="网页标题")
         with self.assertRaises(ValueError):
@@ -392,7 +392,7 @@ class AutoPlanTests(unittest.TestCase):
             recorded.append((stage, payload))
             return self.ask(stage, payload, **kwargs)
 
-        self.board.planner.ask = record
+        self.board.collaboration.planner.ask = record
         previous = self.current()
         rev = self.call("list")["capabilityState"]["@api"]["rev"]
         self.call("saveCapability", target="@api", note=note, rev=rev)

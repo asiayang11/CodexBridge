@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import re
 
-_PROMPTS = Path(__file__).resolve().parent / "prompts"
+_PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 _ACTIONS = {"chat": ("chat", "draft", "plan", "run", "revise"),
             "refine": ("chat", "draft"), "summary": ("chat",)}
 _LIMITS = dict(reply=8000, action=12, fid=32, note=4000, title=140, description=8000, criteria=8000)

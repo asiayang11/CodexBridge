@@ -2,7 +2,7 @@
 import json
 import unittest
 
-import coordination_prompts as prompts
+from collaboration import coordination_prompts as prompts
 
 
 def reply(**fields):

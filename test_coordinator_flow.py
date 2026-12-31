@@ -166,7 +166,7 @@ class CoordinatorFlowTests(unittest.TestCase):
                 raise RuntimeError("summary timeout")
             return answer("旧结果不应发布")
 
-        self.api.coord.converse = summary
+        self.api.collaboration.coord.converse = summary
         self.call("new", **self.draft)
         for automatic in (True, False):
             with self.subTest(automatic=automatic):
@@ -236,7 +236,7 @@ class CoordinatorFlowTests(unittest.TestCase):
                     raise RuntimeError("timeout")
             kw["on_bound"](kw["thread_id"] or "job-" + Path(kw["cwd"]).name)
             return json.dumps(dict(status="planned",summary="proof",tests="fixture",risk=""))
-        self.api._executor = worker
+        self.api.collaboration._executor = worker
         self.script.extend([answer("并行计划", action="draft", **self.draft), answer("仍在运行")])
         self.call("dialog", mode="chat", text="盘点文件", auto=True)
         self.assertTrue(slow.wait(4))
