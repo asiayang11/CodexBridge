@@ -29,8 +29,8 @@ def assets():
     folder = HERE / "desktop"
     # Only static resources bundled with this repository become script source.
     return ("(()=>{\nconst title=" + json.dumps(LABEL) + ",css=" +
-            json.dumps("\n".join((folder / f).read_text() for f in ("board.css", "learning.css"))) + ";\n" +
-            "\n".join((folder / f).read_text() for f in ("activity.js", "dialog.js", "planning.js", "learning.js", "board.js", "inject.js")) + "\n})()")
+            json.dumps("\n".join((folder / f).read_text() for f in ("board.css", "learning.css", "learning_graph.css"))) + ";\n" +
+            "\n".join((folder / f).read_text() for f in ("activity.js", "dialog.js", "planning.js", "learning_graph.js", "learning.js", "board.js", "inject.js")) + "\n})()")
 
 
 class Launcher:

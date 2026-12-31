@@ -1,7 +1,7 @@
 // In preorder every subtree occupies consecutive rows. Give each leaf one row,
 // then center each parent between its outer children, without recursive calls.
 function learningGraphLayout(tree){
-  const width=164, height=76, pitch=220, row=96, byId=new Map();
+  const width=154, height=76, pitch=198, row=96, byId=new Map();
   let leaves=0, depth=0;
   for(const {node,depth:level} of tree){
     const box={node,x:level*pitch,y:0,children:[]};
@@ -55,7 +55,7 @@ function learningGraphMarkup(layout,space,current){
 // become unreadable, show the active conversation and its parent first.
 function learningGraphCamera(layout,current,width,height,mode,scale){
   const {w,h,byId}=layout, box=byId.get(current), parent=byId.get(box.node.parent);
-  const pad=Math.min(24,width/6,height/6);
+  const pad=Math.min(16,width/6,height/6);
   const fit=Math.min(1,(width-2*pad)/w,(height-2*pad)/h);
   if(mode==='fit')scale=fit;
   if(mode==='auto')scale=Math.max(.84,fit);

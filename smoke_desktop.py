@@ -217,7 +217,25 @@ def exercise(app):
         present('.learn-answer')
         assert js('__test.querySelectorAll(".learn-tree button").length') == 10
         assert js('__test.querySelectorAll("#learn-log article").length') == 4
+        assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 10
+        assert js('__test.querySelectorAll("#learn-graph .lg-edge").length') == 9
         shot('onlineps')
+        learn('expand-map')
+        click('[data-graph=fit]')
+        time.sleep(.25)
+        shot('expanded')
+        click('#learn-graph .lg-card:nth-child(2) [data-learn=node]')
+        assert "FID" in js(locate('.learn-bar strong') + '.textContent')
+        assert js(locate('#learn-graph [aria-current=true]') + '.textContent.includes("FID")')
+        learn('parent')
+        learn('list')
+        assert js(locate('.learn-tree') + '.clientWidth>0')
+        learn('map')
+        click('[data-graph=focus]')
+        time.sleep(.25)
+        click('#learn-graph [data-learn=graph-fork]')
+        present('.learn-quote')
+        learn('cancel-fork')
         learn('questions')
         learn('locate')
         assert "FID" in js(locate('.learn-bar strong') + '.textContent')

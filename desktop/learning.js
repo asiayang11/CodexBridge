@@ -281,7 +281,8 @@ function requestsLearningSummary(text){
 
 function learningReader({main,get,rpc,notify}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
-  let saving=Promise.resolve();
+  let saving=Promise.resolve(), mapView=true, folded=false;
+  const graph=createLearningGraph();
   // Keep the main question intact while drafting a side question, even across tab switches.
   const drafts=new Map(), expanded=new Set();
   function draft(){
@@ -301,7 +302,7 @@ function learningReader({main,get,rpc,notify}){
   }
   function pause(){
     if(!live)return saving;
-    live=false;revision++;clearTimeout(timer);
+    live=false;revision++;clearTimeout(timer);graph.destroy();
     selection=null;
     return flush();
   }
@@ -320,6 +321,7 @@ function learningReader({main,get,rpc,notify}){
           for(const n of Object.values(next.nodes))if(space.nodes[n.id])n.scroll=space.nodes[n.id].scroll;
           space=next;index=latest;node=space.nodes[node.id];
           get('.learn-tree').innerHTML=learningOutline(index,node.id);
+          graph.update(space,node.id);
           if(!changed)controls();
           if(changed){
             const view=get('#learn-scroll'), pos=view.scrollTop;
@@ -375,20 +377,28 @@ function learningReader({main,get,rpc,notify}){
     live=true;revision++;selection=null;
     space=data;node=data.nodes[current];index=learningIndex(data);
     const parent=space.nodes[node.parent],title=parent?node.title:space.name;
-    main.innerHTML=`<div class="learn-room">
+    main.innerHTML=`<div class="learn-room${mapView?' learn-map':''}${folded?' learn-folded':''}">
       <aside class="learn-aside">
         <div class="learn-book">
-          ${learnButton('home','学习空间','back')}
-          <h2>${esc(space.name)}</h2>
+          <div class="row learn-book-actions">
+            ${learnButton('home','学习空间','back')}<i></i>
+            <div class="learn-views" role="group" aria-label="分支展示">
+              <button data-learn="map" aria-pressed="${mapView}">${icon('branch',15)}导图</button>
+              <button data-learn="list" aria-pressed="${!mapView}">列表</button>
+            </div>
+            ${learnButton('expand-map','展开','','mini','','展开导图')}
+          </div>
+          <div class="row learn-name"><h2 title="${esc(space.name)}">${esc(space.name)}</h2><i></i>
+            <small>${index.tree.length} 个会话</small></div>
           ${space.project?`<small title="${esc(space.project.root)}">${icon('folder',14)}${esc(space.project.name)} · 只读</small>`:''}
         </div>
-        <div class="row learn-tree-label">分支树<i></i>${index.tree.length-1} 个分支</div>
+        <div id="learn-graph"></div>
         <nav class="learn-tree" aria-label="分支树">${learningOutline(index,node.id)}</nav>
       </aside>
       <button type="button" class="learn-shade" data-learn="toggle" aria-label="收起分支树"></button>
       <div class="learn-reading">
         <div class="row learn-bar">
-          ${learnButton('toggle','分支树','branch','learn-toggle')}
+          ${learnButton('toggle','','space','learn-toggle','','展开或收起会话导航')}
           ${parent?learnButton('parent',parent.parent?'返回上级':'回到主线','back','',parent.id,parent.title):'<small>主线</small>'}
           <strong title="${esc(title)}">${esc(title)}</strong>
           ${learnButton('summary','总结','spark','light','','仅总结当前会话及全部子分支中已完成的问答')}
@@ -411,6 +421,7 @@ function learningReader({main,get,rpc,notify}){
         </div>
       </div>
     </div>`;
+    graph.mount(get('#learn-graph'),space,current);
     composer();
     main.scrollTop=0;
     const scroll=get('#learn-scroll');
@@ -426,10 +437,42 @@ function learningReader({main,get,rpc,notify}){
     if(!node.messages.length)get('#learn-question').focus({preventScroll:true});
     poll();
   }
+  function displayMap(on){
+    mapView=on;
+    get('.learn-room').classList.toggle('learn-map',on);
+    get('[data-learn=map]').setAttribute('aria-pressed',String(on));
+    get('[data-learn=list]').setAttribute('aria-pressed',String(!on));
+    if(!on){
+      enlarge(false);
+      get('.learn-tree [aria-current=true]')?.scrollIntoView({block:'nearest'});
+    }
+  }
+  function enlarge(on){
+    get('.learn-room').classList.toggle('learn-max',on);
+    const button=get('[data-learn=expand-map]');
+    button.textContent=on?'还原':'展开';
+    button.title=on?'还原分栏':'展开导图';
+  }
   function toggle(){
     const room=get('.learn-room');
-    room.classList.toggle('learn-expanded');
-    if(room.classList.contains('learn-expanded'))get('.learn-tree [aria-current=true]')?.scrollIntoView({block:'nearest'});
+    if(get('.learn-max'))return enlarge(false);
+    if(main.clientWidth<=870){
+      room.classList.toggle('learn-expanded');
+      if(!mapView)get('.learn-tree [aria-current=true]')?.scrollIntoView({block:'nearest'});
+    }else{
+      folded=!folded;
+      room.classList.toggle('learn-folded',folded);
+      room.classList.remove('learn-expanded');
+    }
+  }
+  function latestAnswer(n){
+    return n.messages.findLast(m=>m.status==='done');
+  }
+  async function branchFrom(id){
+    const last=latestAnswer(space.nodes[id]);
+    if(!last)throw Error('请等第一条回答完成再分叉');
+    await navigate(id);
+    if(live)startFork(last.id);
   }
   async function navigate(id,anchor){
     await flush();
@@ -510,6 +553,9 @@ function learningReader({main,get,rpc,notify}){
     action(learn,id,button){
       if(!live)return;
       switch(learn){
+        case 'map':case 'list':return displayMap(learn==='map');
+        case 'expand-map':return enlarge(!get('.learn-max'));
+        case 'graph-fork':return branchFrom(id);
         case 'toggle':return toggle();
         case 'node':return navigate(id);
         case 'locate':return navigate(id,button.dataset.messageId);
@@ -528,7 +574,9 @@ function learningReader({main,get,rpc,notify}){
     },
     escape(){
       if(!live)return false;
-      if(get('.learn-expanded'))toggle();
+      if(graph.escape())return true;
+      if(get('.learn-max'))enlarge(false);
+      else if(get('.learn-expanded'))toggle();
       else if(selection)resetSelection();
       else if(draft().fork)cancelFork();
       else return false;
