@@ -47,6 +47,19 @@ class LearningModel(unittest.TestCase):
         self.assertIn("继续", self.calls[-1]["prompt"])
         self.assertEqual(self.calls[-1]["prompt"].count("学习笔记"), 4)
 
+    def test_user_model_on_all_turns_and_skills_only_on_final_answer(self):
+        options = dict(model="chosen", effort="high", skills=[dict(id="x", name="explain")])
+        with patch("transport.plan_once", self.fake):
+            for summary in (True, False):
+                self.calls.clear()
+                result = learning_model.answer_question(cwd=self.cwd, resolve_project=None,
+                    records=[{"answer": "开头" + "x" * 49000}], question="讲清楚", summary=summary, options=options)
+                self.assertEqual(result[1], "actual")
+                self.assertEqual(len(self.calls), 3)
+                self.assertTrue(all(c["effort"] == "high" and c["model"] == "chosen" for c in self.calls))
+                self.assertTrue(all("skills" not in c for c in self.calls[:-1]))
+                self.assertEqual(self.calls[-1]["skills"], ["x"])
+
     def test_invalid_answer(self):
         for invalid in ("not json", "[]", '{"answer":""}', '{"answer":42}'):
             with patch("transport.plan_once", return_value=invalid), self.assertRaisesRegex(ValueError, "格式"):
