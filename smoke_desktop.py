@@ -412,6 +412,7 @@ def exercise(app):
         node_title('项目内容概览')
         rename_node('项目目录检查')
         node_title('项目目录检查')
+        assert js(locate('[data-learn=delete-node]')+'==null')
         assert js(locate('.learn-name h2')+'.textContent') == '全新空项目测试'
         assert js(locate('#learn-question')+'.value') == '演示两次审批'
         print('PASS · default continuation / explicit child / generated title / rename / cancel',flush=True)
@@ -421,7 +422,10 @@ def exercise(app):
         learn('send')
         present('.learn-pending')
         click('#learn-question','等审批时保留这份草稿')
-        assert js(locate('[data-learn=send]') + '.disabled')
+        assert pane_width('[data-learn=stop]') > 0
+        # Enter on a draft must never activate the stop button.
+        key("Enter","Enter",13)
+        assert js(locate('.learn-pending')+'!=null')
         learn('parent')
         node_title('项目目录检查')
         present('#learn-approvals [data-learn=node]')
@@ -453,10 +457,86 @@ def exercise(app):
         assert js(locate('#learn-question') + '.value') == '等审批时保留这份草稿'
         assert not js(locate('[data-learn=send]') + '.disabled')
         print('PASS · simulated approvals / branch routing / allow once / deny network / retained draft',flush=True)
+
+        # Stop a second request without pressing any of its approval buttons.
+        learn('send')
+        present(accept)
+        click('#learn-question','停止后继续提问')
+        shot('learning-stop')
+        learn('stop')
+        present('.learn-entry:last-child .learn-stopped')
+        assert js(locate('.learn-request')+'==null')
+        assert js(locate('#learn-question')+'.value') == '停止后继续提问'
+        assert js('__test.querySelectorAll(".learn-answer").length') == 1
+        learn('send')
+        present('.learn-entry:last-child .learn-answer')
+        assert js(locate('.learn-entry:last-child .learn-answer')+'.textContent') == '可以继续提问。'
+        assert js('__test.querySelectorAll(".learn-stopped").length') == 1
+        node_title('我的审批笔记')
+        print('PASS · stop during approval / saved draft / follow-up on same branch',flush=True)
+
+        def branch_count(expected):
+            assert js('__test.querySelectorAll(".learn-tree button").length') == expected+1
+            assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == expected+1
+            assert js('__test.querySelectorAll("#learn-graph .lg-edge").length') == expected
+
+        # Root -> notes -> child -> grandchild. Removing notes must preserve both lower levels.
+        for title in ('保留的子分支','保留的孙分支'):
+            click('#learn-question',title)
+            choose('#learn-target','branch')
+            learn('send')
+            present('.learn-answer')
+            node_title(title)
+        branch_count(3)
+        learn('parent')
+        learn('parent')
+        node_title('我的审批笔记')
+        learn('delete-node')
+        present('dialog.learn-delete[open]')
+        assert js(locate('.learn-delete input[name=delete-mode][value=promote]')+'.checked')
+        shot('learning-delete-branch')
+        learn('cancel-delete')
+        node_title('我的审批笔记')
+        branch_count(3)
+        learn('delete-node')
+        learn('confirm-delete')
+        node_title('项目目录检查')
+        branch_count(2)
+        click('.learn-child [data-learn=node]')
+        node_title('保留的子分支')
+        assert '项目里有什么' in js(locate('.learn-source')+'.textContent')
+        click('.learn-child [data-learn=node]')
+        node_title('保留的孙分支')
+        learn('parent')
+        node_title('保留的子分支')
+        learn('delete-node')
+        click('.learn-delete input[name=delete-mode][value=subtree]')
+        learn('confirm-delete')
+        node_title('项目目录检查')
+        branch_count(0)
+        assert js(locate('.learn-child')+'==null')
+        assert js(locate('[data-learn=delete-node]')+'==null')
+        print('PASS · protected root / cancel / promote children / source / delete subtree',flush=True)
         click('home')
+        assert '全新空项目测试' in js(locate('.learn-shelf strong')+'.textContent')
+        test_id = js(locate('.learn-shelf [data-learn=open]')+'.dataset.id')
         learn('archive')
         learn('archived')
         learn('restore')
+        delete_space = f'[data-learn=delete-space][data-id="{test_id}"]'
+        click(delete_space)
+        present('dialog.learn-delete[open]')
+        assert '全新空项目测试' in js(locate('.learn-delete')+'.textContent')
+        shot('learning-delete-space')
+        learn('cancel-delete')
+        click(delete_space)
+        learn('confirm-delete')
+        wait(lambda: js(locate(delete_space)+'==null'))
+        assert js('__test.querySelectorAll(".learn-shelf").length') == 1
+        assert js(locate('.learn-shelf em')+'.textContent') == '示例'
+        empty = app.api.base / "onlineps-empty"
+        assert empty.is_dir() and not list(empty.iterdir())
+        print('PASS · delete only the test space / keep example and project directory',flush=True)
         click('collaborate')
         print('PASS · learning tabs / selection / nested forks / return / drafts / summary / new empty project / archive',flush=True)
         if os.getenv("BRIDGE_LEARNING_ONLY"):
@@ -777,7 +857,8 @@ def run():
         empty.mkdir()
         catalog.append(dict(id="new-empty", name="空项目", roots=[str(empty)]))
 
-        def learner(*, cwd, resolve_project, records, question, summary, options, interactive, want_title=False):
+        def learner(*, cwd, resolve_project, records, question, summary, options, interactive, want_title=False,
+                    cancelled=None):
             def reply(answer, title):
                 return (answer, 'test', title) if want_title else (answer, 'test')
 
@@ -789,6 +870,16 @@ def run():
             if project:
                 assert options['model']=='gpt-6-luna'
                 assert Path(project) == empty and not list(empty.iterdir())
+                if question == '等审批时保留这份草稿':
+                    interactive('item/commandExecution/requestApproval', dict(
+                        cwd=project, command='echo stop', reason='在确认前停止',
+                        availableDecisions=['decline', 'accept']))
+                    raise AssertionError('The stopped command must not be approved')
+                if question == '停止后继续提问':
+                    assert [r['question'] for r in records if r['relation']=='current'] == ['演示两次审批']
+                    return reply('可以继续提问。','继续提问')
+                if question in ('保留的子分支','保留的孙分支'):
+                    return reply('这条回答应随分支保留。',question)
                 if question == '演示两次审批':
                     command = interactive('item/commandExecution/requestApproval', dict(
                         cwd=project, command='echo "<img src=x>"', reason='模拟命令请求',
