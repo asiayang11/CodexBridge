@@ -15,7 +15,7 @@ from desktop_api import Dashboard, SPACE_HOME
 from project_catalog import list_projects
 
 HERE = Path(__file__).resolve().parent
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 LABEL = "工作空间"
 HOST = "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"
 
