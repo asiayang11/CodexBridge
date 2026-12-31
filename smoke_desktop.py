@@ -267,11 +267,35 @@ def exercise(app):
         assert saved > 0
         learn('send')
         present('.learn-answer')
-        learn('fork')
+        assert js(locate('#learn-target')+'.value') == 'branch'
+        click('[data-tool=model]')
+        click('[data-model="gpt-6-luna"]')
+        click('[data-tool=effort]')
+        click('[data-effort=low]')
+        click('[data-tool=skills]')
+        present('.tool-items [data-skill]')
+        shot('skills')
+        click('[data-skill]')
+        click('[data-remove-skill]')
         click('#learn-question','再举一个例子')
-        learn('send')
+        key("$","Digit4",52,"$")
+        present('.tool-items [data-skill]')
+        key("Enter","Enter",13)
+        present('[data-remove-skill]')
+        assert js(locate('#learn-question')+'.value') == '再举一个例子'
+        shot('composer')
+        key("Enter","Enter",13)
+        wait(lambda:js('__test.querySelectorAll("#learn-graph [data-learn=node]").length===12'))
         present('.learn-answer')
         shot('deep-branch')
+        assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 12
+        assert js(locate('.learn-entry-tools')+'.textContent.includes("$explain")')
+        choose('#learn-target','stay')
+        click('#learn-question','在这里继续')
+        learn('send')
+        present('.learn-entry:last-child .learn-answer')
+        assert js('__test.querySelectorAll("#learn-log article").length') == 2
+        assert js('__test.querySelectorAll("#learn-graph [data-learn=node]").length') == 12
         learn('parent')
         learn('parent')
         assert abs(js(locate('#learn-scroll') + '.scrollTop')-saved) <= 1
@@ -285,6 +309,8 @@ def exercise(app):
         learn('new')
         click('#learn-name','全新空项目测试')
         click('#learn-first','项目里有什么？')
+        click('#first-tools [data-tool=model]')
+        click('[data-model="gpt-6-luna"]')
         learn('project')
         choose('#learn-project',js(locate('#learn-project')+'.options[__test.querySelector("#learn-project").options.length-1].value'))
         learn('create')
@@ -617,7 +643,12 @@ def run():
 
         def learner(*, cwd, resolve_project, records, question, summary, options):
             project = resolve_project() if resolve_project else None
+            if question=='再举一个例子':
+                assert options==dict(model='gpt-6-luna',effort='low',skills=[dict(id="a"*64,name="explain")])
+            if question=='在这里继续':
+                assert options==dict(model='gpt-6-luna',effort='low',skills=[])
             if project:
+                assert options['model']=='gpt-6-luna'
                 assert Path(project) == empty and not list(empty.iterdir())
                 return "空项目 <img src=x>", "test"
             if summary:
@@ -627,7 +658,8 @@ def run():
             return "这里的 **视频 ID** 标识这条视频。", "test"
 
         api = Dashboard(base, executor=worker, catalog=lambda: catalog, converse=conversation, planner=planner,
-                        learner=learner,
+                        learner=learner, skills=lambda cwd,text_only: [
+                            dict(id="a"*64,name="explain",description="用一个贴近生活的例子解释概念",scope="user")],
                         models=lambda: dict(default="gpt-6.3-astra", defaultEffort="low", options=[
                             dict(id="gpt-6.3-astra", label="GPT-6.3-Astra", efforts=["low","medium","high"], defaultEffort="low"),
                             dict(id="gpt-6-luna", label="GPT-6-Luna", efforts=["low","medium"], defaultEffort="medium")]))

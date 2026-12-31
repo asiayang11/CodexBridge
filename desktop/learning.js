@@ -97,7 +97,8 @@ function learningEntry(m,index,expanded){
     content=`<div class="learn-answer" data-answer="${esc(m.id)}">${learningMarkdown(m.answer)}</div>
       <div class="row learn-entry-tools">
         ${learnButton('fork','分支追问','branch','link',m.id,'可先选中回答中的一段文字')}
-        ${m.model?`<small>${esc(m.model)}</small>`:''}
+        ${m.model?`<small>${esc(receiptLabel({actual:m.model,requested:m.options?.model,requestedEffort:m.options?.effort}))}</small>`:''}
+        ${(m.options?.skills||[]).map(s=>`<small>$${esc(s.name)}</small>`).join('')}
       </div>
       ${children.length?`<div class="learn-children">${children.map(n=>learningChild(n,expanded)).join('')}</div>`:''}`;
   }
@@ -138,11 +139,20 @@ function learningLibrary(spaces,archive){
   </section>`;
 }
 
+function learningOptions(saved){
+  return {model:saved?.model||'',effort:saved?.effort||'',skills:[]};
+}
+
 function learningForm(draft){
   return `<section class="wrap learn-form">
     <div><h1>新建学习空间</h1><p>从一个问题开始，随时可以在回答中选一段话，分支追问。</p></div>
     <label class="field">空间名称<input id="learn-name" maxlength="80" autocomplete="off" value="${esc(draft.name)}" placeholder="想学什么？"></label>
-    <label class="field">第一个问题（可选）<textarea id="learn-first" maxlength="12000" rows="5" placeholder="可以先请 Codex 列出学习主线…">${esc(draft.question)}</textarea></label>
+    <div class="field"><label for="learn-first">第一个问题（可选）</label>
+      <div class="compose"><div class="compose-inner">
+        <textarea id="learn-first" maxlength="12000" rows="3" placeholder="可以先请 Codex 列出学习主线…">${esc(draft.question)}</textarea>
+        <div id="first-tools"></div>
+      </div></div>
+    </div>
     <div class="learn-project">
       ${draft.options?`<label class="field">只读项目目录（可选）
         <select id="learn-project"><option value="">不关联项目</option>
@@ -156,13 +166,15 @@ function learningForm(draft){
 }
 
 function learningController({main,get,rpc,notify,execute}){
-  const reader=learningReader({main,get,rpc,notify});
+  const tools=createLearningTools({main,get,rpc,notify});
+  const reader=learningReader({main,get,rpc,notify,tools});
   let mode='list', active=false, spaces=[], draft={}, opened='';
   async function library(archive=false){
     const data=await rpc({op:'learningList'});
     if(!active)return;
     mode=archive?'archived':'list';
     spaces=data.spaces;
+    tools.destroy();
     main.innerHTML=learningLibrary(spaces,archive);
     main.scrollTop=0;
   }
@@ -179,16 +191,23 @@ function learningController({main,get,rpc,notify,execute}){
         ${learnButton('save-name','保存','','primary',id)}${learnButton('home','取消')}</label>`;
     get('#learn-title').select();
   }
+  function selectedProject(){
+    const selected=draft.options?.[get('#learn-project')?.value];
+    return selected?{id:selected.id,root:selected.root}:null;
+  }
   function form(){
     mode='new';
+    tools.destroy();
     main.innerHTML=learningForm(draft);
+    tools.mount({host:get('#first-tools'),input:get('#learn-first'),options:draft.params,
+      source:()=>({project:selectedProject()})});
     main.scrollTop=0;
     get('#learn-name').focus();
   }
   async function enter(request){
     const data=await rpc(request);
     mode='reading';opened=data.id;
-    if(active)reader.open(data);
+    if(active)reader.open(data,data.active,request.op==='learningNew'&&!request.question?draft.params:null);
   }
   async function action(button){
     const {learn,id}=button.dataset;
@@ -209,12 +228,12 @@ function learningController({main,get,rpc,notify,execute}){
         notify(archived?'空间已归档，可在「已归档」中恢复':'空间已恢复');
         return;
       }
-      case 'new':draft={};return form();
+      case 'new':draft={params:learningOptions()};return form();
       case 'project':{
         const {catalog}=await rpc({op:'catalog'});
         draft.options=catalog.flatMap(p=>p.roots.map(root=>({name:p.name,id:p.id,root})));
         if(active){
-          main.innerHTML=learningForm(draft);
+          form();
           get('#learn-project').focus();
         }
         return;
@@ -222,9 +241,7 @@ function learningController({main,get,rpc,notify,execute}){
       case 'create':{
         const name=get('#learn-name').value.trim(),question=get('#learn-first').value.trim();
         if(!name)throw Error('请填写空间名称');
-        const selected=draft.options?.[get('#learn-project')?.value];
-        const project=selected?{id:selected.id,root:selected.root}:null;
-        await enter({op:'learningNew',name,project,question});
+        await enter({op:'learningNew',name,project:selectedProject(),question,options:draft.params});
         draft={};return;
       }
       case 'open':return enter({op:'learningGet',space:id});
@@ -243,9 +260,10 @@ function learningController({main,get,rpc,notify,execute}){
     execute(()=>action(button));
   });
   main.addEventListener('keydown',e=>{
-    if(!active||!e.isTrusted||e.isComposing||e.key!=='Enter'||e.repeat)return;
-    const submit=e.target.id==='learn-title'?'save-name':(e.metaKey||e.ctrlKey)?
-      ({'learn-question':'send','learn-first':'create','learn-name':'create'})[e.target.id]:null;
+    if(!active||!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229||
+       e.key!=='Enter'||e.repeat||e.shiftKey||e.altKey)return;
+    const submit=e.target.id==='learn-title'?'save-name':e.target.id==='learn-question'?'send':
+      (e.metaKey||e.ctrlKey)&&['learn-first','learn-name'].includes(e.target.id)?'create':null;
     if(!submit)return;
     e.preventDefault();
     const button=get(`[data-learn="${submit}"]`);
@@ -261,9 +279,11 @@ function learningController({main,get,rpc,notify,execute}){
     },
     pause(){
       active=false;
+      tools.destroy();
       if(mode==='reading')reader.pause();
     },
     escape(){
+      if(tools.escape())return true;
       if(mode==='reading')return reader.escape();
       if(mode==='new'||get('#learn-title')){execute(home);return true;}
       return false;
@@ -279,14 +299,14 @@ function requestsLearningSummary(text){
     /^(?:请|麻烦)?(?:你)?(?:帮我|给我)?(?:总结|汇总|小结)(?:一下|下)?(?:当前|本次|这次|刚才|之前|我们|全部|所有|目前|所学|以上|本分支|这段|[。！!？?\s]*$)/.test(value);
 }
 
-function learningReader({main,get,rpc,notify}){
+function learningReader({main,get,rpc,notify,tools}){
   let space, node, index, selection, live=false, revision=0, timer, saveTimer;
   let saving=Promise.resolve(), mapView=true, folded=false;
   const graph=createLearningGraph();
   // Keep the main question intact while drafting a side question, even across tab switches.
   const drafts=new Map(), expanded=new Set();
   function draft(){
-    if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null});
+    if(!drafts.has(node.id))drafts.set(node.id,{text:'',fork:null,continueHere:false,params:learningOptions(space.preferences)});
     return drafts.get(node.id);
   }
   function save(target,activate=false){
@@ -302,7 +322,7 @@ function learningReader({main,get,rpc,notify}){
   }
   function pause(){
     if(!live)return saving;
-    live=false;revision++;clearTimeout(timer);graph.destroy();
+    live=false;revision++;clearTimeout(timer);graph.destroy();tools.destroy();
     selection=null;
     return flush();
   }
@@ -341,17 +361,30 @@ function learningReader({main,get,rpc,notify}){
       <p>在下方写下第一个问题。收到回答后，点「分支追问」就能另开会话，保留这里的阅读位置。</p></div>`;
     return node.messages.map(m=>learningEntry(m,index,expanded)).join('');
   }
+  function destination(){
+    const {fork,continueHere}=draft();
+    if(fork)return 'fork';
+    if(requestsLearningSummary(get('#learn-question').value))return 'summary';
+    return !continueHere&&latestAnswer(node)?'branch':'stay';
+  }
   function controls(){
     const {fork}=draft(), pending=index.pending.has(node.id);
-    const input=get('#learn-question');
+    const input=get('#learn-question'), mode=destination();
     const summary=get('[data-learn="summary"]');
     const count=index.counts.get(node.id)||0;
     summary.innerHTML=icon('spark')+(count?'总结 · 含 '+count+' 个分支':'总结');
     summary.disabled=!!fork||pending||!node.messages.some(m=>m.status==='done');
     for(const button of main.querySelectorAll('[data-learn="retry"]'))button.disabled=pending;
-    get('[data-learn="send"]').disabled=(!fork&&pending)||!input.value.trim();
-    get('#learn-mode').textContent=fork?'新分支 · 继承至这条回答':pending?'回答中…':
-      requestsLearningSummary(input.value)?'总结当前会话和已完成的子分支':node.parent?'在当前分支继续':'在主线继续';
+    const send=get('[data-learn="send"]'), target=get('#learn-target');
+    send.disabled=(!fork&&pending)||!input.value.trim();
+    send.setAttribute('aria-label',mode==='branch'||fork?'新建分支并发送':mode==='summary'?'总结':'发送');
+    target.hidden=!!fork||mode==='summary'||!latestAnswer(node);
+    target.value=mode==='branch'?'branch':'stay';
+    input.placeholder=fork?'从引用的回答继续追问…':mode==='branch'?'提问将在右侧新建分支，输入 $ 选择技能…':
+      !node.messages.length?'提问，输入 $ 选择技能…':'继续当前会话…';
+    const hint=get('#learn-mode');
+    hint.textContent=fork?'新建分支':pending?'回答中…':mode==='summary'?'总结当前会话和已完成的子分支':'';
+    hint.hidden=!hint.textContent;
   }
   function composer(){
     const {fork,text}=draft(), input=get('#learn-question');
@@ -361,8 +394,8 @@ function learningReader({main,get,rpc,notify}){
       ${learnButton('cancel-fork','取消分支','close','mini')}
     </div>`:'';
     input.value=fork?fork.text:text;
-    input.placeholder=fork?'只在新分支里提问…':node.parent?'继续讨论这个问题…':'在主线提问…';
-    get('[data-learn="send"]').setAttribute('aria-label',fork?'创建分支并发送':'发送');
+    tools.mount({host:get('#learn-tools'),input,options:draft().params,
+      source:()=>({space:space.id,summary:destination()==='summary'})});
     controls();
   }
   function source(){
@@ -372,10 +405,11 @@ function learningReader({main,get,rpc,notify}){
       ${learnButton('source','查看分叉处','branch','link')}
       <span>${esc(node.quote||origin?.question)}</span></div>`;
   }
-  function open(data,current=data.active){
-    clearTimeout(saveTimer);
+  function open(data,current=data.active,initial=null){
+    clearTimeout(saveTimer);tools.destroy();
     live=true;revision++;selection=null;
     space=data;node=data.nodes[current];index=learningIndex(data);
+    if(initial)draft().params=initial;
     const parent=space.nodes[node.parent],title=parent?node.title:space.name;
     main.innerHTML=`<div class="learn-room${mapView?' learn-map':''}${folded?' learn-folded':''}">
       <aside class="learn-aside">
@@ -412,9 +446,13 @@ function learningReader({main,get,rpc,notify}){
             <div class="compose-inner">
               <div id="learn-context"></div>
               <textarea id="learn-question" rows="2" aria-label="输入学习问题" maxlength="12000"></textarea>
-              <div class="row"><small id="learn-mode"></small><i></i>
-                <small class="learn-keys">⌘ Enter</small>
-                ${learnButton('send','','send','primary send','','发送（⌘ Enter）')}
+              <div class="row learn-input-actions">
+                <div id="learn-tools"></div>
+                <small id="learn-mode"></small>
+                <select id="learn-target" aria-label="发送到" title="新分支继承到当前会话最后一条已完成的回答">
+                  <option value="branch">新分支</option><option value="stay">本会话</option>
+                </select>
+                ${learnButton('send','','send','primary send','','Enter 发送 · Shift + Enter 换行')}
               </div>
             </div>
           </div>
@@ -493,16 +531,20 @@ function learningReader({main,get,rpc,notify}){
     if(learn==='send'){
       const question=get('#learn-question').value.trim();
       if(!question)return;
-      request=fork?{...request,op:'learningFork',question,anchor:fork.anchor,quote:fork.quote}:
-        {...request,op:requestsLearningSummary(question)?'learningSummary':'learningAsk',question};
+      const mode=destination();
+      if(mode==='fork'||mode==='branch'){
+        request={...request,op:'learningFork',question,anchor:fork?.anchor||latestAnswer(node).id,quote:fork?.quote||''};
+      }else request={...request,op:mode==='summary'?'learningSummary':'learningAsk',question};
     }else if(learn==='summary')request={...request,op:'learningSummary'};
     else request={...request,op:'learningRetry',message:id};
+    if(learn!=='retry')request.options=draft().params;
     clearTimeout(timer);revision++;
     const input=get('#learn-question');
     input.readOnly=true;
     try{
       await flush();
       const next=await rpc(request);
+      if(learn!=='retry')draft().params.skills=[];
       if(learn==='send'){
         if(fork)draft().fork=null;
         else draft().text='';
@@ -532,6 +574,12 @@ function learningReader({main,get,rpc,notify}){
     draft().fork=null;composer();
     get('#learn-question').focus({preventScroll:true});
   }
+  main.addEventListener('change',({target:t})=>{
+    if(!live||t.id!=='learn-target')return;
+    draft().continueHere=t.value==='stay';
+    controls();
+    get('#learn-question').focus({preventScroll:true});
+  });
   main.addEventListener('input',({target:t})=>{
     if(!live||t.id!=='learn-question')return;
     (draft().fork||draft()).text=t.value;
