@@ -166,6 +166,12 @@ def run(bytedcli=None):
                                      question="沿用上一问的示例编号，先写出编号，再用一句话说明同一视频的向量为什么会变。"))
             second = wait(branch)
             assert "K71" in second["answer"]
+            fresh = api.handle(dict(op="learningGet", space=book["id"]))
+            for nid in (book["root"], branch["active"]):
+                node = fresh["nodes"][nid]
+                assert node["titleSource"] == "auto" and 0 < len(node["title"]) <= 24
+                assert node["title"] != node["messages"][0]["question"]
+                print("PASS · automatic title", node["title"], flush=True)
             sample = api.handle(dict(op="learningExample"))
             fid = list(sample["nodes"])[1]
             summary = wait(api.handle(dict(op="learningSummary", space=sample["id"], node=fid)), fid)
